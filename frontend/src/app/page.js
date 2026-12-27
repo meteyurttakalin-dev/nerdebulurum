@@ -95,6 +95,7 @@ export default function HomePage() {
   const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
   const [smartAnalysis, setSmartAnalysis] = useState(null);
   const [currentUser, setCurrentUser] = useState(null);
+  const [unreadCount, setUnreadCount] = useState(0);
 
   const [favorites, setFavorites] = useState([]);
   const [recentSearches, setRecentSearches] = useState([]);
@@ -105,13 +106,30 @@ export default function HomePage() {
   const skipFilterEffectRef = useRef(false);
 
   useEffect(() => {
+    async function loadUnread(token) {
+      if (!token) {
+        setUnreadCount(0);
+        return;
+      }
+      try {
+        const res = await fetch(`${API_URL}/api/businesses/my/unread-count`, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        setUnreadCount(Number(data.unreadCount) || 0);
+      } catch {}
+    }
+
     try {
       const savedFavs = JSON.parse(localStorage.getItem('nb_favorites') || '[]');
       const savedRecents = JSON.parse(localStorage.getItem('nb_recent_searches') || '[]');
       const savedUser = JSON.parse(localStorage.getItem('nb_user') || 'null');
+      const savedToken = localStorage.getItem('nb_token') || '';
       if (Array.isArray(savedFavs)) setFavorites(savedFavs);
       if (Array.isArray(savedRecents)) setRecentSearches(savedRecents);
       if (savedUser) setCurrentUser(savedUser);
+      if (savedToken) loadUnread(savedToken);
 
       const urlParams = new URLSearchParams(window.location.search);
       if (urlParams.get('tab') === 'kaydedilenler') {
@@ -123,8 +141,17 @@ export default function HomePage() {
       if (e?.detail === 'kaydedilenler') setShowFavoritesOnly(true);
       else if (e?.detail === 'ara') setShowFavoritesOnly(false);
     }
+    function handleUnreadChange() {
+      try {
+        loadUnread(localStorage.getItem('nb_token') || '');
+      } catch {}
+    }
     window.addEventListener('nb-tab-change', handleTabChange);
-    return () => window.removeEventListener('nb-tab-change', handleTabChange);
+    window.addEventListener('nb-unread-changed', handleUnreadChange);
+    return () => {
+      window.removeEventListener('nb-tab-change', handleTabChange);
+      window.removeEventListener('nb-unread-changed', handleUnreadChange);
+    };
   }, []);
 
   useEffect(() => {
@@ -343,9 +370,14 @@ export default function HomePage() {
 
             <Link
               href="/hesabim"
-              className="min-h-[40px] px-3.5 py-2 rounded-xl text-sm font-semibold border border-[#D9E2EC] bg-white hover:bg-[#F0F4F8] text-[#102A43] transition-colors inline-flex items-center"
+              className="min-h-[40px] px-3.5 py-2 rounded-xl text-sm font-semibold border border-[#D9E2EC] bg-white hover:bg-[#F0F4F8] text-[#102A43] transition-colors inline-flex items-center gap-1.5"
             >
-              {currentUser ? `Hesabım (${currentUser.full_name?.split(' ')[0]})` : 'Hesabım'}
+              <span>{currentUser ? `Hesabım (${currentUser.full_name?.split(' ')[0]})` : 'Hesabım'}</span>
+              {unreadCount > 0 && (
+                <span className="min-w-[20px] h-[20px] px-1.5 rounded-full bg-red-600 text-white text-xs font-extrabold inline-flex items-center justify-center">
+                  {unreadCount}
+                </span>
+              )}
             </Link>
 
             <Link

@@ -4,9 +4,12 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 
+const API_URL = process.env.NEXT_PUBLIC_API_URL || '/backend';
+
 export default function MobileBottomNav() {
   const pathname = usePathname();
   const [favCount, setFavCount] = useState(0);
+  const [unreadCount, setUnreadCount] = useState(0);
   const [activeHomeTab, setActiveHomeTab] = useState('ara');
 
   useEffect(() => {
@@ -18,23 +21,48 @@ export default function MobileBottomNav() {
         setFavCount(0);
       }
     }
+
+    async function syncUnread() {
+      try {
+        const token = localStorage.getItem('nb_token') || '';
+        if (!token) {
+          setUnreadCount(0);
+          return;
+        }
+        const res = await fetch(`${API_URL}/api/businesses/my/unread-count`, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        setUnreadCount(Number(data.unreadCount) || 0);
+      } catch {
+        // Sessizce geç
+      }
+    }
+
     function syncTab(e) {
       if (e?.detail === 'kaydedilenler' || e?.detail === 'ara') {
         setActiveHomeTab(e.detail);
       }
     }
+
     syncFavs();
+    syncUnread();
     try {
       const params = new URLSearchParams(window.location.search);
       setActiveHomeTab(params.get('tab') === 'kaydedilenler' ? 'kaydedilenler' : 'ara');
     } catch {}
 
     window.addEventListener('storage', syncFavs);
+    window.addEventListener('storage', syncUnread);
     window.addEventListener('nb-favorites-changed', syncFavs);
+    window.addEventListener('nb-unread-changed', syncUnread);
     window.addEventListener('nb-tab-change', syncTab);
     return () => {
       window.removeEventListener('storage', syncFavs);
+      window.removeEventListener('storage', syncUnread);
       window.removeEventListener('nb-favorites-changed', syncFavs);
+      window.removeEventListener('nb-unread-changed', syncUnread);
       window.removeEventListener('nb-tab-change', syncTab);
     };
   }, [pathname]);
@@ -62,6 +90,7 @@ export default function MobileBottomNav() {
       label: 'Kayıtlı',
       active: pathname === '/' && activeHomeTab === 'kaydedilenler',
       badge: favCount,
+      badgeClass: 'bg-[#1D4ED8] text-white',
       onClick: () => handleHomeTabClick('kaydedilenler'),
       icon: (
         <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -84,6 +113,8 @@ export default function MobileBottomNav() {
       href: '/hesabim',
       label: 'Hesabım',
       active: pathname.startsWith('/hesabim'),
+      badge: unreadCount,
+      badgeClass: 'bg-red-600 text-white',
       icon: (
         <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
@@ -113,7 +144,11 @@ export default function MobileBottomNav() {
             <div className="relative">
               {item.icon}
               {item.badge > 0 && (
-                <span className="absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#1D4ED8] text-white text-[10px] font-extrabold flex items-center justify-center">
+                <span
+                  className={`absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-extrabold flex items-center justify-center ${
+                    item.badgeClass || 'bg-[#1D4ED8] text-white'
+                  }`}
+                >
                   {item.badge}
                 </span>
               )}

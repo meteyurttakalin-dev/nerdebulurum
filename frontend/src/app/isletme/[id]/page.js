@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
-import { buildMapsUrl, buildWhatsAppUrl, getOpenStatus } from '../../../utils/businessHelpers';
+import { buildMapsUrl, buildWhatsAppUrl, compressImageFile, getOpenStatus } from '../../../utils/businessHelpers';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || '/backend';
 
@@ -16,6 +16,8 @@ export default function BusinessProfilePage() {
 
   const [contactName, setContactName] = useState('');
   const [message, setMessage] = useState('');
+  const [inquiryPhoto, setInquiryPhoto] = useState('');
+  const [photoError, setPhotoError] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
   const [statusOk, setStatusOk] = useState(true);
   const [isFav, setIsFav] = useState(false);
@@ -69,6 +71,18 @@ export default function BusinessProfilePage() {
     } catch {}
   }
 
+  async function handlePhotoPick(e) {
+    const file = e.target.files?.[0];
+    setPhotoError('');
+    if (!file) return;
+    try {
+      const compressed = await compressImageFile(file, 640, 0.72);
+      setInquiryPhoto(compressed);
+    } catch (err) {
+      setPhotoError(err?.message || 'Fotoğraf yüklenemedi.');
+    }
+  }
+
   async function handleInquiry(e) {
     e.preventDefault();
     setStatusMsg('');
@@ -85,7 +99,11 @@ export default function BusinessProfilePage() {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`
         },
-        body: JSON.stringify({ contactName, message })
+        body: JSON.stringify({
+          contactName,
+          message,
+          imageUrl: inquiryPhoto || ''
+        })
       });
       const out = await res.json();
       if (res.status === 401) {
@@ -101,6 +119,7 @@ export default function BusinessProfilePage() {
       if (res.ok) {
         setStatusMsg(out.message || 'Sorun işletmeye iletildi. Yanıt geldiğinde Hesabım sayfasında görünecek.');
         setMessage('');
+        setInquiryPhoto('');
       } else {
         setStatusMsg(out.error || 'Talep gönderilemedi.');
       }
@@ -366,7 +385,7 @@ export default function BusinessProfilePage() {
           <div className="bg-white border border-[#D9E2EC] rounded-2xl p-6">
             <h2 className="text-lg font-bold text-[#102A43] mb-1">İşletmeye Sor / Stok Teyit Et</h2>
             <p className="text-sm text-[#627D98] mb-4">
-              Gitmeden önce aradığın parça veya hizmetin durumunu sorabilir, yanıtı hesabından takip edebilirsin.
+              Gitmeden önce aradığın parça veya arızanın fotoğrafını ekleyip durumunu sorabilirsin.
             </p>
 
             {!token ? (
@@ -375,7 +394,7 @@ export default function BusinessProfilePage() {
                   İşletmeye soru sormak ve yanıtını görebilmek için ücretsiz hesabınla giriş yapmalısın.
                 </p>
                 <p className="text-xs text-[#627D98]">
-                  Böylece esnaf yanıt verdiğinde mesajın kaybolmaz, Hesabım ekranında anında görünür.
+                  Esnaf yanıt verdiğinde Hesabım sekmesinde kırmızı bildirim rozetiyle anında haberin olur.
                 </p>
                 <Link
                   href="/hesabim"
@@ -401,9 +420,38 @@ export default function BusinessProfilePage() {
                   required
                   value={message}
                   onChange={(e) => setMessage(e.target.value)}
-                  placeholder="Örn: Eski laptopum için bu parça elinizde var mı, ortalama fiyat nedir?"
+                  placeholder="Örn: Fotoğraftaki laptop menteşesi elinizde var mı, ortalama fiyat nedir?"
                   className="w-full border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2.5 text-base"
                 />
+
+                <div className="space-y-2">
+                  <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[#BCCCDC] bg-[#F8FAFC] hover:bg-[#EBF4FF] text-xs font-bold text-[#102A43] cursor-pointer transition-colors">
+                    <span>📷 Parça Fotoğrafı Ekle (İsteğe bağlı)</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handlePhotoPick}
+                      className="hidden"
+                    />
+                  </label>
+
+                  {photoError && <div className="text-xs font-semibold text-red-700">{photoError}</div>}
+
+                  {inquiryPhoto && (
+                    <div className="relative w-36 h-28 rounded-xl overflow-hidden border border-[#BCCCDC] bg-[#F0F4F8]">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={inquiryPhoto} alt="Seçilen parça" className="w-full h-full object-cover" />
+                      <button
+                        type="button"
+                        onClick={() => setInquiryPhoto('')}
+                        className="absolute top-1 right-1 px-2 py-0.5 rounded-md bg-black/70 text-white text-[11px] font-bold"
+                      >
+                        Kaldır
+                      </button>
+                    </div>
+                  )}
+                </div>
+
                 <button
                   type="submit"
                   className="w-full min-h-[48px] rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] text-white font-bold text-base transition-colors"
@@ -439,10 +487,16 @@ export default function BusinessProfilePage() {
             </h2>
             <div className="space-y-3">
               {answeredInquiries.map((q) => (
-                <div key={q.id} className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-2">
+                <div key={q.id} className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-2.5">
                   <div className="text-sm font-semibold text-[#102A43]">
                     Soru ({q.contact_name || 'Kullanıcı'}): <span className="font-normal text-[#334E68]">{q.message}</span>
                   </div>
+                  {q.image_url && (
+                    <div className="w-40 h-28 rounded-lg overflow-hidden border border-[#D9E2EC] bg-white">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={q.image_url} alt="Soru fotoğrafı" className="w-full h-full object-cover" />
+                    </div>
+                  )}
                   <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-sm text-emerald-900">
                     <span className="font-bold">İşletme Yanıtı:</span> {q.reply_message}
                   </div>

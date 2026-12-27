@@ -5,39 +5,45 @@ const { requireAuth, requireRole } = require('../middlewares/auth');
 const router = express.Router();
 
 let schemaChecked = false;
-async function ensureExtraColumns() {
+async function ensureSchemaColumns() {
   if (schemaChecked) return;
   try {
     await db.query(`ALTER TABLE businesses ADD COLUMN IF NOT EXISTS cover_image_url TEXT`);
-    await db.query(`ALTER TABLE businesses ADD COLUMN IF NOT EXISTS bazaar_tag TEXT`);
+    await db.query(`ALTER TABLE businesses ADD COLUMN IF NOT EXISTS bazaar_tag VARCHAR(100)`);
     await db.query(`ALTER TABLE business_items ADD COLUMN IF NOT EXISTS image_url TEXT`);
-    await db.query(`ALTER TABLE inquiries ADD COLUMN IF NOT EXISTS user_id UUID`);
+    await db.query(`ALTER TABLE inquiries ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES users(id) ON DELETE SET NULL`);
     await db.query(`ALTER TABLE inquiries ADD COLUMN IF NOT EXISTS reply_message TEXT`);
     await db.query(`ALTER TABLE inquiries ADD COLUMN IF NOT EXISTS replied_at TIMESTAMPTZ`);
+    await db.query(`ALTER TABLE inquiries ADD COLUMN IF NOT EXISTS image_url TEXT`);
+    await db.query(`ALTER TABLE inquiries ADD COLUMN IF NOT EXISTS customer_read_at TIMESTAMPTZ`);
     schemaChecked = true;
-  } catch {}
+  } catch {
+    // Sütun zaten mevcutsa veya yetki kısıtlıysa devam et
+  }
 }
 
 function sanitizeImageUrl(raw) {
   if (!raw || typeof raw !== 'string') return '';
   const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 95000) return '';
+  if (!trimmed) return '';
+  if (trimmed.length > 95000) return '';
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
   if (/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) return trimmed;
   return '';
 }
 
-// Giriş yapmış normal kullanıcının işletmelere sorduğu sorular ve gelen yanıtlar
+// Giriş yapmış müşterinin kendi sorduğu sorular ve işletme yanıtları
 router.get('/my/inquiries', requireAuth, async (req, res) => {
-  await ensureExtraColumns();
+  await ensureSchemaColumns();
   try {
     const { rows } = await db.query(
       `SELECT i.id, i.business_id, b.name AS business_name, b.district AS business_district,
-              b.phone AS business_phone, i.message, i.status, i.reply_message, i.replied_at, i.created_at
+              i.contact_name, i.message, i.image_url, i.status, i.reply_message,
+              i.replied_at, i.customer_read_at, i.created_at
        FROM inquiries i
        JOIN businesses b ON b.id = i.business_id
        WHERE i.user_id = $1
-       ORDER BY i.created_at DESC
+       ORDER BY COALESCE(i.replied_at, i.created_at) DESC
        LIMIT 50`,
       [req.user.id]
     );
@@ -47,9 +53,41 @@ router.get('/my/inquiries', requireAuth, async (req, res) => {
   }
 });
 
+// Giriş yapmış müşterinin okunmamış esnaf yanıtı sayısı (bildirim rozeti)
+router.get('/my/unread-count', requireAuth, async (req, res) => {
+  await ensureSchemaColumns();
+  try {
+    const { rows } = await db.query(
+      `SELECT COUNT(*)::int AS unread_count
+       FROM inquiries
+       WHERE user_id = $1 AND reply_message IS NOT NULL AND customer_read_at IS NULL`,
+      [req.user.id]
+    );
+    return res.json({ unreadCount: rows[0]?.unread_count || 0 });
+  } catch {
+    return res.status(500).json({ error: 'Bildirim sayısı alınamadı.' });
+  }
+});
+
+// Müşteri Hesabım sayfasını açınca okunmamış yanıtları okundu olarak işaretle
+router.patch('/my/inquiries/mark-read', requireAuth, async (req, res) => {
+  await ensureSchemaColumns();
+  try {
+    await db.query(
+      `UPDATE inquiries
+       SET customer_read_at = NOW()
+       WHERE user_id = $1 AND reply_message IS NOT NULL AND customer_read_at IS NULL`,
+      [req.user.id]
+    );
+    return res.json({ ok: true });
+  } catch {
+    return res.status(500).json({ error: 'Okundu bilgisi güncellenemedi.' });
+  }
+});
+
 // İşletme sahibinin kendi işletmeleri, ürünleri ve gelen müşteri talepleri
 router.get('/mine/list', requireAuth, requireRole('business', 'admin'), async (req, res) => {
-  await ensureExtraColumns();
+  await ensureSchemaColumns();
   try {
     const bizRes = await db.query(
       `SELECT id, name, description, city, district, bazaar_tag, address, phone, opening_hours,
@@ -78,7 +116,7 @@ router.get('/mine/list', requireAuth, requireRole('business', 'admin'), async (r
       ),
       db.query(
         `SELECT i.id, i.business_id, b.name AS business_name, i.contact_name, i.message,
-                i.status, i.reply_message, i.replied_at, i.created_at
+                i.image_url, i.status, i.reply_message, i.replied_at, i.created_at
          FROM inquiries i
          JOIN businesses b ON b.id = i.business_id
          WHERE i.business_id = ANY($1::uuid[])
@@ -88,36 +126,44 @@ router.get('/mine/list', requireAuth, requireRole('business', 'admin'), async (r
       )
     ]);
 
-    return res.json({ businesses, items: itemsRes.rows, inquiries: inqRes.rows });
+    return res.json({
+      businesses,
+      items: itemsRes.rows,
+      inquiries: inqRes.rows
+    });
   } catch {
     return res.status(500).json({ error: 'İşletme paneli verileri alınamadı.' });
   }
 });
 
-// Gelen müşteri parça/stok sorusuna işletme yanıtı bırakma
+// İşletme sahibinin gelen müşteri sorusunu yanıtlaması
 router.patch('/:id/inquiries/:inquiryId/reply', requireAuth, requireRole('business', 'admin'), async (req, res) => {
-  await ensureExtraColumns();
-  const replyMessage = String(req.body?.replyMessage || '').trim().slice(0, 600);
+  await ensureSchemaColumns();
+  const replyMessage = (req.body.replyMessage || '').trim();
   if (replyMessage.length < 3) {
     return res.status(400).json({ error: 'Lütfen en az 3 karakterlik bir yanıt yazın.' });
   }
+
   try {
     const ownerCheck = await db.query(
       `SELECT id FROM businesses WHERE id = $1 AND owner_id = $2`,
       [req.params.id, req.user.id]
     );
-    if (!ownerCheck.rows[0]) {
+    if (!ownerCheck.rows[0] && req.user.role !== 'admin') {
       return res.status(403).json({ error: 'Bu işletmenin sorularını yanıtlama yetkiniz yok.' });
     }
+
     const { rows } = await db.query(
       `UPDATE inquiries
-       SET reply_message = $1, status = 'replied', replied_at = NOW()
+       SET reply_message = $1, replied_at = NOW(), status = 'replied', customer_read_at = NULL
        WHERE id = $2 AND business_id = $3
-       RETURNING id, status, reply_message, replied_at`,
+       RETURNING id, business_id, contact_name, message, image_url, status, reply_message, replied_at, created_at`,
       [replyMessage, req.params.inquiryId, req.params.id]
     );
-    if (!rows[0]) return res.status(404).json({ error: 'Müşteri talebi bulunamadı.' });
-    return res.json({ message: 'Yanıtınız kaydedildi ve müşterinin hesabına iletildi.', inquiry: rows[0] });
+    if (!rows[0]) {
+      return res.status(404).json({ error: 'Soru kaydı bulunamadı.' });
+    }
+    return res.json({ message: 'Yanıtınız müşteriye iletildi.', inquiry: rows[0] });
   } catch {
     return res.status(500).json({ error: 'Yanıt kaydedilemedi.' });
   }
@@ -125,10 +171,10 @@ router.patch('/:id/inquiries/:inquiryId/reply', requireAuth, requireRole('busine
 
 // İşletme vitrin fotoğrafını güncelleme
 router.patch('/:id/photo', requireAuth, requireRole('business', 'admin'), async (req, res) => {
-  await ensureExtraColumns();
+  await ensureSchemaColumns();
   const safeUrl = sanitizeImageUrl(req.body.coverImageUrl);
   if (req.body.coverImageUrl && !safeUrl) {
-    return res.status(400).json({ error: 'Geçerli bir fotoğraf bağlantısı veya küçük görsel seçin.' });
+    return res.status(400).json({ error: 'Geçerli bir fotoğraf bağlantısı (https://) veya küçük boyutlu görsel seçin.' });
   }
   try {
     const { rows } = await db.query(
@@ -144,24 +190,41 @@ router.patch('/:id/photo', requireAuth, requireRole('business', 'admin'), async 
   }
 });
 
-// İşletmeye yeni ürün veya hizmet ekleme
+// İşletmeye yeni ürün veya hizmet ekleme (opsiyonel fotoğraf destekli)
 router.post('/:id/items', requireAuth, requireRole('business', 'admin'), async (req, res) => {
-  await ensureExtraColumns();
+  await ensureSchemaColumns();
   const { categoryId, itemType, title, priceNote, stockStatus, imageUrl } = req.body;
   if (!categoryId || !title || !['product', 'service'].includes(itemType)) {
     return res.status(400).json({ error: 'Kategori, tür (ürün/hizmet) ve başlık zorunludur.' });
   }
-  const safeStock = ['verified_available', 'unverified', 'out_of_stock'].includes(stockStatus) ? stockStatus : 'unverified';
+  const safeStock = ['verified_available', 'unverified', 'out_of_stock'].includes(stockStatus)
+    ? stockStatus
+    : 'unverified';
   const safeImage = sanitizeImageUrl(imageUrl);
+
   try {
-    const ownerCheck = await db.query(`SELECT id FROM businesses WHERE id = $1 AND owner_id = $2`, [req.params.id, req.user.id]);
-    if (!ownerCheck.rows[0]) return res.status(403).json({ error: 'Bu işletmede değişiklik yetkiniz yok.' });
+    const ownerCheck = await db.query(
+      `SELECT id FROM businesses WHERE id = $1 AND owner_id = $2`,
+      [req.params.id, req.user.id]
+    );
+    if (!ownerCheck.rows[0]) {
+      return res.status(403).json({ error: 'Bu işletmede değişiklik yetkiniz yok.' });
+    }
 
     const { rows } = await db.query(
       `INSERT INTO business_items (business_id, category_id, item_type, title, price_note, stock_status, image_url, last_verified_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
        RETURNING id, business_id, item_type, title, price_note, stock_status, image_url, last_verified_at`,
-      [req.params.id, Number(categoryId), itemType, String(title).trim().slice(0, 140), String(priceNote || '').trim().slice(0, 120), safeStock, safeImage || null, safeStock === 'verified_available' ? new Date() : null]
+      [
+        req.params.id,
+        Number(categoryId),
+        itemType,
+        title.trim(),
+        (priceNote || '').trim(),
+        safeStock,
+        safeImage || null,
+        safeStock === 'verified_available' ? new Date() : null
+      ]
     );
     return res.status(201).json({ message: 'Ürün/hizmet eklendi.', item: rows[0] });
   } catch {
@@ -169,15 +232,20 @@ router.post('/:id/items', requireAuth, requireRole('business', 'admin'), async (
   }
 });
 
-// Stok güncelleme
+// Stok / uygunluk durumunu güncelleme
 router.patch('/:id/items/:itemId/stock', requireAuth, requireRole('business', 'admin'), async (req, res) => {
   const { stockStatus } = req.body;
   if (!['verified_available', 'unverified', 'out_of_stock'].includes(stockStatus)) {
     return res.status(400).json({ error: 'Geçersiz stok durumu.' });
   }
   try {
-    const ownerCheck = await db.query(`SELECT id FROM businesses WHERE id = $1 AND owner_id = $2`, [req.params.id, req.user.id]);
-    if (!ownerCheck.rows[0]) return res.status(403).json({ error: 'Yetkiniz yok.' });
+    const ownerCheck = await db.query(
+      `SELECT id FROM businesses WHERE id = $1 AND owner_id = $2`,
+      [req.params.id, req.user.id]
+    );
+    if (!ownerCheck.rows[0]) {
+      return res.status(403).json({ error: 'Yetkiniz yok.' });
+    }
     const { rows } = await db.query(
       `UPDATE business_items
        SET stock_status = $1, last_verified_at = CASE WHEN $1 = 'verified_available' THEN NOW() ELSE last_verified_at END
@@ -200,7 +268,9 @@ router.patch('/:id/plan', requireAuth, requireRole('business', 'admin'), async (
   }
   try {
     const { rows } = await db.query(
-      `UPDATE businesses SET plan_type = $1, updated_at = NOW() WHERE id = $2 AND owner_id = $3 RETURNING id, plan_type`,
+      `UPDATE businesses SET plan_type = $1, updated_at = NOW()
+       WHERE id = $2 AND owner_id = $3
+       RETURNING id, plan_type`,
       [planType, req.params.id, req.user.id]
     );
     if (!rows[0]) return res.status(404).json({ error: 'İşletme bulunamadı.' });
@@ -210,9 +280,9 @@ router.patch('/:id/plan', requireAuth, requireRole('business', 'admin'), async (
   }
 });
 
-// Herkese açık işletme profili detayı
+// Herkese açık işletme profili detayı (fotoğraflar + ürünler + değerlendirmeler + yanıtlanmış sorular)
 router.get('/:id', async (req, res) => {
-  await ensureExtraColumns();
+  await ensureSchemaColumns();
   try {
     const bizRes = await db.query(
       `SELECT id, name, description, city, district, bazaar_tag, address, phone, opening_hours,
@@ -222,53 +292,73 @@ router.get('/:id', async (req, res) => {
     );
     if (!bizRes.rows[0]) return res.status(404).json({ error: 'İşletme bulunamadı.' });
 
-    const [itemsRes, reviewsRes, qaRes] = await Promise.all([
+    const [itemsRes, reviewsRes, answeredRes] = await Promise.all([
       db.query(
-        `SELECT bi.id, bi.item_type, bi.title, bi.price_note, bi.stock_status, bi.image_url, bi.last_verified_at, c.name AS category_name
-         FROM business_items bi JOIN categories c ON c.id = bi.category_id WHERE bi.business_id = $1`,
+        `SELECT bi.id, bi.item_type, bi.title, bi.price_note, bi.stock_status, bi.image_url, bi.last_verified_at,
+                c.name AS category_name
+         FROM business_items bi
+         JOIN categories c ON c.id = bi.category_id
+         WHERE bi.business_id = $1`,
         [req.params.id]
       ),
       db.query(
         `SELECT r.id, r.rating, r.comment, r.is_demo, r.created_at, u.full_name AS author_name
-         FROM reviews r JOIN users u ON u.id = r.user_id WHERE r.business_id = $1 ORDER BY r.created_at DESC LIMIT 20`,
+         FROM reviews r
+         JOIN users u ON u.id = r.user_id
+         WHERE r.business_id = $1
+         ORDER BY r.created_at DESC
+         LIMIT 20`,
         [req.params.id]
       ),
       db.query(
-        `SELECT id, contact_name, message, reply_message, replied_at, created_at
-         FROM inquiries WHERE business_id = $1 AND reply_message IS NOT NULL AND reply_message <> ''
-         ORDER BY replied_at DESC NULLS LAST, created_at DESC LIMIT 15`,
+        `SELECT id, contact_name, message, image_url, reply_message, replied_at, created_at
+         FROM inquiries
+         WHERE business_id = $1 AND reply_message IS NOT NULL
+         ORDER BY replied_at DESC
+         LIMIT 15`,
         [req.params.id]
       )
     ]);
 
     const items = itemsRes.rows.map((item) => ({
       ...item,
-      stock_warning: item.stock_status === 'verified_available' ? 'İşletme tarafından doğrulandı' : 'İşletmeden teyit edilmeli'
+      stock_warning: item.stock_status === 'verified_available'
+        ? 'İşletme tarafından doğrulandı'
+        : 'İşletmeden teyit edilmeli'
     }));
+
     const reviews = reviewsRes.rows;
-    const avgRating = reviews.length > 0 ? Number((reviews.reduce((sum, r) => sum + Number(r.rating), 0) / reviews.length).toFixed(1)) : null;
+    const avgRating = reviews.length > 0
+      ? Number((reviews.reduce((sum, r) => sum + Number(r.rating), 0) / reviews.length).toFixed(1))
+      : null;
 
     return res.json({
-      business: { ...bizRes.rows[0], avg_rating: avgRating, review_count: reviews.length },
+      business: {
+        ...bizRes.rows[0],
+        avg_rating: avgRating,
+        review_count: reviews.length
+      },
       items,
       reviews,
-      answered_inquiries: qaRes.rows
+      answered_inquiries: answeredRes.rows
     });
   } catch {
     return res.status(500).json({ error: 'İşletme bilgileri alınamadı.' });
   }
 });
 
-// Değerlendirme ekleme
+// Değerlendirme ekleme (Giriş yapmış kullanıcılar)
 router.post('/:id/reviews', requireAuth, async (req, res) => {
   const rating = Number(req.body.rating);
-  const comment = String(req.body.comment || '').trim().slice(0, 600);
+  const comment = (req.body.comment || '').trim();
   if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
     return res.status(400).json({ error: 'Puan 1 ile 5 arasında olmalıdır.' });
   }
   try {
     const { rows } = await db.query(
-      `INSERT INTO reviews (user_id, business_id, rating, comment, is_demo) VALUES ($1, $2, $3, $4, FALSE) RETURNING id, rating, comment, created_at`,
+      `INSERT INTO reviews (user_id, business_id, rating, comment, is_demo)
+       VALUES ($1, $2, $3, $4, FALSE)
+       RETURNING id, rating, comment, created_at`,
       [req.user.id, req.params.id, rating, comment]
     );
     return res.status(201).json({ message: 'Değerlendirmeniz kaydedildi.', review: rows[0] });
@@ -277,13 +367,16 @@ router.post('/:id/reviews', requireAuth, async (req, res) => {
   }
 });
 
-// Şikâyet bildirimi
+// Yanlış bilgi / sahte işletme şikâyet bildirimi
 router.post('/:id/report', async (req, res) => {
-  const reason = String(req.body.reason || '').trim().slice(0, 500);
-  if (reason.length < 5) return res.status(400).json({ error: 'Lütfen şikâyet sebebini kısaca açıklayın.' });
+  const reason = (req.body.reason || '').trim();
+  if (reason.length < 5) {
+    return res.status(400).json({ error: 'Lütfen şikâyet sebebini kısaca açıklayın.' });
+  }
   try {
     await db.query(
-      `INSERT INTO audit_and_reports (record_kind, target_type, target_id, action, reason) VALUES ('user_report', 'business', $1, 'report_business', $2)`,
+      `INSERT INTO audit_and_reports (record_kind, target_type, target_id, action, reason)
+       VALUES ('user_report', 'business', $1, 'report_business', $2)`,
       [req.params.id, reason]
     );
     return res.status(201).json({ message: 'Bildiriminiz yöneticilere iletildi. Teşekkür ederiz.' });
@@ -292,42 +385,52 @@ router.post('/:id/report', async (req, res) => {
   }
 });
 
-// Yeni işletme başvurusu
+// Yeni işletme başvurusu (Yönetici onayı bekler, opsiyonel fotoğraf ve çarşı etiketi destekli)
 router.post('/', requireAuth, requireRole('business', 'admin'), async (req, res) => {
-  await ensureExtraColumns();
-  const { name, description, city = 'Ankara', district, bazaarTag, address, phone, opening_hours, coverImageUrl } = req.body;
-  if (!name || !district || !address) return res.status(400).json({ error: 'İşletme adı, ilçe ve adres zorunludur.' });
+  await ensureSchemaColumns();
+  const { name, description, city = 'Ankara', district, bazaarTag = '', address, phone, opening_hours, coverImageUrl } = req.body;
+  if (!name || !district || !address) {
+    return res.status(400).json({ error: 'İşletme adı, ilçe ve adres zorunludur.' });
+  }
   const safeCover = sanitizeImageUrl(coverImageUrl);
-  const safeBazaar = String(bazaarTag || '').trim().slice(0, 60) || null;
   try {
     const { rows } = await db.query(
       `INSERT INTO businesses (owner_id, name, description, city, district, bazaar_tag, address, phone, opening_hours, cover_image_url, verification_status, is_demo)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'pending', FALSE)
        RETURNING id, name, bazaar_tag, verification_status, cover_image_url, created_at`,
-      [req.user.id, String(name).trim().slice(0, 120), String(description || '').trim().slice(0, 800), String(city || 'Ankara').trim().slice(0, 50), String(district).trim().slice(0, 60), safeBazaar, String(address).trim().slice(0, 300), String(phone || '').trim().slice(0, 40), String(opening_hours || '').trim().slice(0, 120), safeCover || null]
+      [req.user.id, name.trim(), description || '', city, district.trim(), (bazaarTag || '').trim() || null, address.trim(), phone || '', opening_hours || '', safeCover || null]
     );
-    return res.status(201).json({ message: 'Başvurunuz alındı. Yönetici onayından sonra yayınlanacaktır.', business: rows[0] });
+    return res.status(201).json({
+      message: 'Başvurunuz alındı. Yönetici onayından sonra yayınlanacaktır.',
+      business: rows[0]
+    });
   } catch {
     return res.status(500).json({ error: 'İşletme kaydı oluşturulamadı.' });
   }
 });
 
-// Müşteriden işletmeye stok/hizmet teyit talebi (Hesap zorunlu)
+// Müşteriden işletmeye stok/hizmet teyit talebi (Giriş zorunlu + opsiyonel parça fotoğrafı)
 router.post('/:id/inquiries', requireAuth, async (req, res) => {
-  await ensureExtraColumns();
-  const contactName = String(req.body?.contactName || '').trim().slice(0, 80) || req.user.email.split('@')[0];
-  const message = String(req.body?.message || '').trim().slice(0, 600);
-  if (message.length < 5) {
+  await ensureSchemaColumns();
+  const { contactName, message, imageUrl } = req.body;
+  if (!message || message.trim().length < 5) {
     return res.status(400).json({ error: 'Lütfen ihtiyacınızı kısaca açıklayın.' });
   }
+  const safeImage = sanitizeImageUrl(imageUrl);
+  if (imageUrl && !safeImage) {
+    return res.status(400).json({ error: 'Fotoğraf boyutu çok büyük veya formatı geçersiz. Lütfen başka bir görsel seçin.' });
+  }
+
   try {
+    const finalName = (contactName || req.user.full_name || 'Kullanıcı').trim();
     const { rows } = await db.query(
-      `INSERT INTO inquiries (business_id, user_id, contact_name, message)
-       VALUES ($1, $2, $3, $4) RETURNING id, status, created_at`,
-      [req.params.id, req.user.id, contactName, message]
+      `INSERT INTO inquiries (business_id, user_id, contact_name, message, image_url)
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING id, status, image_url, created_at`,
+      [req.params.id, req.user.id, finalName, message.trim(), safeImage || null]
     );
     return res.status(201).json({
-      message: 'Sorunuz işletmeye iletildi. Yanıt geldiğinde Hesabım sayfanızda göreceksiniz.',
+      message: 'Sorunuz işletmeye iletildi. Yanıt geldiğinde Hesabım sayfasında görünecek.',
       inquiry: rows[0]
     });
   } catch {
