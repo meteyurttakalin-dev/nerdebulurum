@@ -2,435 +2,399 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ANKARA_DISTRICTS, ANKARA_BAZAARS } from '../../data/ankaraDistricts';
+import { ANKARA_DISTRICTS } from '../../data/ankaraDistricts';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || '/backend';
 
-export default function TalepBirakPage() {
-  const [categories, setCategories] = useState([]);
-  const [needs, setNeeds] = useState([]);
-  const [filterDistrict, setFilterDistrict] = useState('');
-  const [loading, setLoading] = useState(true);
+const ANKARA_BAZAARS = [
+  'Konya Sokak',
+  'Ulus',
+  'Siteler',
+  'Kızılay',
+  'Olgunlar',
+  'Zafer Çarşısı',
+  'Maltepe Pazarı',
+  'OSTİM',
+  'İvedik OSB',
+  'Bahçelievler',
+  'Tunalı Hilmi',
+  'Batıkent',
+  'Çayyolu / Ümitköy',
+  'Demetevler'
+];
 
-  // Talep formu
+export default function NeedBoardPage() {
+  const [token, setToken] = useState('');
+  const [currentUser, setCurrentUser] = useState(null);
+
+  const [needs, setNeeds] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [filterDistrict, setFilterDistrict] = useState('');
+
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [categorySlug, setCategorySlug] = useState('');
   const [district, setDistrict] = useState('Çankaya');
   const [bazaarTag, setBazaarTag] = useState('');
-  const [contactName, setContactName] = useState('');
+  const [requesterName, setRequesterName] = useState('');
   const [contactInfo, setContactInfo] = useState('');
-  const [kvkkAccepted, setKvkkAccepted] = useState(false);
-  const [formMsg, setFormMsg] = useState('');
-  const [formErr, setFormErr] = useState('');
-  const [submitting, setSubmitting] = useState(false);
+  const [kvkkConsent, setKvkkConsent] = useState(false);
 
-  // Giriş yapmış işletme sahibi yanıt özelliği
-  const [token, setToken] = useState('');
-  const [myBusinesses, setMyBusinesses] = useState([]);
-  const [replyOpenId, setReplyOpenId] = useState(null);
-  const [replyBizId, setReplyBizId] = useState('');
-  const [replyMessage, setReplyMessage] = useState('');
-  const [replyPrice, setReplyPrice] = useState('');
-  const [replyStatus, setReplyStatus] = useState('');
+  const [submitMsg, setSubmitMsg] = useState('');
+  const [submitOk, setSubmitOk] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
 
   async function loadNeeds(dist = filterDistrict) {
     setLoading(true);
     try {
-      const params = new URLSearchParams();
-      if (dist) params.set('district', dist);
-      const res = await fetch(`${API_URL}/api/needs?${params.toString()}`);
-      if (res.ok) {
-        const data = await res.json();
-        setNeeds(data.needs || []);
-      }
-    } catch {}
-    setLoading(false);
+      const qs = dist ? `?district=${encodeURIComponent(dist)}` : '';
+      const res = await fetch(`${API_URL}/api/needs${qs}`);
+      const data = await res.json();
+      setNeeds(Array.isArray(data.needs) ? data.needs : []);
+    } catch {
+      setNeeds([]);
+    } finally {
+      setLoading(false);
+    }
   }
 
   useEffect(() => {
     try {
-      const urlParams = new URLSearchParams(window.location.search);
-      const presetQ = urlParams.get('q');
-      if (presetQ) setTitle(presetQ);
-
       const savedToken = localStorage.getItem('nb_token') || '';
-      if (savedToken) {
-        setToken(savedToken);
-        fetch(`${API_URL}/api/businesses/mine/list`, {
-          headers: { Authorization: `Bearer ${savedToken}` }
-        })
-          .then((r) => (r.ok ? r.json() : null))
-          .then((d) => {
-            if (d?.businesses?.length) {
-              setMyBusinesses(d.businesses);
-              setReplyBizId(d.businesses[0].id);
-            }
-          })
-          .catch(() => {});
-      }
+      const savedUser = JSON.parse(localStorage.getItem('nb_user') || 'null');
+      setToken(savedToken);
+      setCurrentUser(savedUser);
+      if (savedUser?.full_name) setRequesterName(savedUser.full_name);
+      if (savedUser?.email) setContactInfo(savedUser.email);
     } catch {}
-
-    fetch(`${API_URL}/api/search/categories`)
-      .then((r) => r.json())
-      .then((d) => setCategories(d.categories || []))
-      .catch(() => {});
-
     loadNeeds('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function handleSubmitNeed(e) {
+  useEffect(() => {
+    loadNeeds(filterDistrict);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filterDistrict]);
+
+  async function handleSubmit(e) {
     e.preventDefault();
-    setFormErr('');
-    setFormMsg('');
+    setSubmitMsg('');
+    if (!token) {
+      setSubmitOk(false);
+      setSubmitMsg('Talep bırakmak için önce giriş yapmalısın.');
+      return;
+    }
+    if (!kvkkConsent) {
+      setSubmitOk(false);
+      setSubmitMsg('Devam etmek için KVKK aydınlatma onayını işaretlemelisin.');
+      return;
+    }
+
     setSubmitting(true);
     try {
       const res = await fetch(`${API_URL}/api/needs`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title,
-          description,
-          categorySlug,
-          district,
-          bazaarTag,
-          contactName,
-          contactInfo,
-          kvkkAccepted
-        })
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setFormErr(data.error || 'Talep gönderilemedi.');
-      } else {
-        setFormMsg(data.message);
-        setTitle('');
-        setDescription('');
-        setBazaarTag('');
-        setContactName('');
-        setContactInfo('');
-        setKvkkAccepted(false);
-        loadNeeds(filterDistrict);
-      }
-    } catch {
-      setFormErr('Sunucuya ulaşılamadı. Lütfen tekrar deneyin.');
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function handleRespond(e, needId) {
-    e.preventDefault();
-    setReplyStatus('');
-    try {
-      const res = await fetch(`${API_URL}/api/needs/${needId}/respond`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`
         },
         body: JSON.stringify({
-          businessId: replyBizId,
-          message: replyMessage,
-          priceNote: replyPrice
+          title,
+          description,
+          district,
+          bazaarTag,
+          requesterName,
+          contactInfo,
+          kvkkConsent
         })
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setReplyStatus(data.error || 'Yanıt gönderilemedi.');
+      const out = await res.json();
+      if (res.status === 401) {
+        localStorage.removeItem('nb_token');
+        localStorage.removeItem('nb_user');
+        setToken('');
+        setCurrentUser(null);
+        setSubmitOk(false);
+        setSubmitMsg('Oturum süren dolmuş. Lütfen Hesabım sayfasından tekrar giriş yap.');
         return;
       }
-      setReplyMessage('');
-      setReplyPrice('');
-      setReplyOpenId(null);
-      setReplyStatus('Yanıtınız eklendi!');
-      loadNeeds(filterDistrict);
+      setSubmitOk(res.ok);
+      if (res.ok) {
+        setSubmitMsg(out.message || 'Talebin Ankara İhtiyaç Panosu\'na eklendi.');
+        setTitle('');
+        setDescription('');
+        setBazaarTag('');
+        setKvkkConsent(false);
+        loadNeeds(filterDistrict);
+      } else {
+        setSubmitMsg(out.error || 'Talep eklenemedi.');
+      }
     } catch {
-      setReplyStatus('Bağlantı hatası.');
+      setSubmitOk(false);
+      setSubmitMsg('Sunucuya bağlanılamadı. Lütfen tekrar dene.');
+    } finally {
+      setSubmitting(false);
     }
   }
 
   return (
-    <div className="min-h-screen bg-[#F5F7FA] text-[#102A43]">
+    <div className="min-h-screen bg-[#F5F7FA] text-[#102A43] pb-24 md:pb-10">
       <header className="bg-white border-b border-[#D9E2EC] sticky top-0 z-30">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between">
-          <Link href="/" className="font-extrabold text-[#102A43] text-base sm:text-lg">
-            ← NeredeBulurum?
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3">
+          <Link href="/" className="flex items-center gap-2.5">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/icon.svg" alt="NeredeBulurum Logo" className="w-9 h-9 rounded-xl shrink-0" />
+            <div>
+              <div className="font-extrabold text-[#102A43] text-base leading-none">NeredeBulurum?</div>
+              <div className="text-xs text-[#486581] mt-0.5">Ankara İhtiyaç Panosu</div>
+            </div>
           </Link>
-          <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-[#EBF4FF] text-[#1E40AF]">
-            Ankara İhtiyaç Panosu
-          </span>
+
+          <div className="flex items-center gap-2">
+            <Link
+              href="/hesabim"
+              className="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold border border-[#D9E2EC] bg-white text-[#102A43] hover:bg-[#F0F4F8]"
+            >
+              {currentUser ? `Hesabım (${currentUser.full_name?.split(' ')[0]})` : 'Giriş Yap'}
+            </Link>
+            <Link
+              href="/"
+              className="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-[#EBF4FF] text-[#1E40AF] hover:bg-[#DBEAFE]"
+            >
+              Ana Sayfa
+            </Link>
+          </div>
         </div>
       </header>
 
-      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8 grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Sol: Talep Bırak Formu */}
-        <section className="lg:col-span-5">
-          <form
-            onSubmit={handleSubmitNeed}
-            className="bg-white border border-[#D9E2EC] rounded-2xl p-5 sm:p-6 space-y-3.5"
-          >
-            <div>
-              <h1 className="text-xl sm:text-2xl font-extrabold text-[#102A43]">
-                Bulamadın mı? Talep Bırak
-              </h1>
-              <p className="text-xs sm:text-sm text-[#486581] mt-1">
-                Aradığın nadir parçayı veya ustayı yaz; Ankara&apos;daki işletmeler &quot;Bende var&quot; diyerek sana yanıt versin.
+      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <section className="lg:col-span-5 bg-white border border-[#D9E2EC] rounded-2xl p-5 sm:p-6 h-fit space-y-4">
+          <div>
+            <span className="text-xs font-bold uppercase px-2.5 py-1 rounded-md bg-amber-50 text-amber-900">
+              Bulamadım, Talep Bırak
+            </span>
+            <h1 className="text-xl font-extrabold text-[#102A43] mt-2">
+              Aradığın parça veya ustayı yaz, esnaf sana dönsün
+            </h1>
+            <p className="text-sm text-[#486581] mt-1">
+              İletişim bilgin herkese açık yayınlanmaz (KVKK); esnaflar yanıtlarını pano ve Hesabım ekranın üzerinden iletir.
+            </p>
+          </div>
+
+          {!token ? (
+            <div className="p-5 rounded-xl bg-[#F8FAFC] border-2 border-dashed border-[#BCCCDC] text-center space-y-3">
+              <p className="text-sm font-semibold text-[#102A43]">
+                Talep bırakmak ve gelen esnaf yanıtlarını kaçırmamak için ücretsiz hesap aç veya giriş yap.
               </p>
-            </div>
-
-            {formErr && (
-              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs sm:text-sm text-red-800 font-medium">
-                {formErr}
-              </div>
-            )}
-            {formMsg && (
-              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs sm:text-sm text-emerald-800 font-medium">
-                {formMsg}
-              </div>
-            )}
-
-            <input
-              type="text"
-              required
-              maxLength={140}
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="Ne arıyorsun? (Örn: 2015 Dell laptop menteşesi)"
-              className="w-full min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2 text-sm"
-            />
-
-            <textarea
-              rows={3}
-              maxLength={600}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Model, ölçü veya kısa detay (isteğe bağlı)"
-              className="w-full border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2 text-sm"
-            />
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <select
-                value={district}
-                onChange={(e) => setDistrict(e.target.value)}
-                className="min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3 py-2 text-sm bg-white"
+              <Link
+                href="/hesabim"
+                className="inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] text-white text-sm font-bold"
               >
-                {ANKARA_DISTRICTS.map((d) => (
-                  <option key={d} value={d}>{d}</option>
-                ))}
-              </select>
+                Giriş Yap / Hesap Aç
+              </Link>
+            </div>
+          ) : (
+            <form onSubmit={handleSubmit} className="space-y-3">
+              <div className="text-xs font-semibold text-[#486581] bg-[#F0F4F8] px-3 py-2 rounded-lg">
+                Hesap: <span className="text-[#102A43]">{currentUser?.full_name || currentUser?.email}</span>
+              </div>
 
-              <select
-                value={bazaarTag}
-                onChange={(e) => setBazaarTag(e.target.value)}
-                className="min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3 py-2 text-sm bg-white"
+              <div>
+                <label className="block text-xs font-bold text-[#243B53] mb-1">Ne arıyorsun?</label>
+                <input
+                  type="text"
+                  required
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="Örn: 2014 ThinkPad menteşe veya 1980 baskı kitap cildi"
+                  className="w-full min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#243B53] mb-1">Detaylar</label>
+                <textarea
+                  rows={3}
+                  required
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Model, ölçü, aciliyet veya bütçe notunu yazabilirsin..."
+                  className="w-full border-2 border-[#BCCCDC] rounded-xl px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-[#243B53] mb-1">Ankara İlçesi</label>
+                  <select
+                    value={district}
+                    onChange={(e) => setDistrict(e.target.value)}
+                    className="w-full min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3 py-2 text-sm bg-white"
+                  >
+                    {ANKARA_DISTRICTS.map((d) => (
+                      <option key={d} value={d}>{d}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#243B53] mb-1">Semt / Çarşı (İsteğe bağlı)</label>
+                  <select
+                    value={bazaarTag}
+                    onChange={(e) => setBazaarTag(e.target.value)}
+                    className="w-full min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3 py-2 text-sm bg-white"
+                  >
+                    <option value="">Fark etmez</option>
+                    {ANKARA_BAZAARS.map((b) => (
+                      <option key={b} value={b}>{b}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-[#243B53] mb-1">Adın</label>
+                  <input
+                    type="text"
+                    required
+                    value={requesterName}
+                    onChange={(e) => setRequesterName(e.target.value)}
+                    className="w-full min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#243B53] mb-1">İletişim (Gizli tutulur)</label>
+                  <input
+                    type="text"
+                    value={contactInfo}
+                    onChange={(e) => setContactInfo(e.target.value)}
+                    placeholder="E-posta veya telefon"
+                    className="w-full min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-start gap-2.5 text-xs text-[#486581] pt-1">
+                <input
+                  type="checkbox"
+                  checked={kvkkConsent}
+                  onChange={(e) => setKvkkConsent(e.target.checked)}
+                  className="mt-0.5 rounded"
+                />
+                <span>
+                  <Link href="/yasal" className="text-[#1D4ED8] underline font-semibold">KVKK Aydınlatma Metni</Link> kapsamında
+                  talebinin Ankara esnaflarıyla paylaşılmasını (iletişim bilgin gizli kalarak) onaylıyorum.
+                </span>
+              </label>
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full min-h-[46px] rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-60 text-white font-bold text-sm transition-colors"
               >
-                <option value="">Çarşı / Semt (Opsiyonel)</option>
-                {ANKARA_BAZAARS.map((b) => (
-                  <option key={b.name} value={b.name}>{b.name}</option>
-                ))}
-              </select>
-            </div>
+                {submitting ? 'Gönderiliyor...' : 'Talebi Panoya Ekle'}
+              </button>
+            </form>
+          )}
 
-            <select
-              value={categorySlug}
-              onChange={(e) => setCategorySlug(e.target.value)}
-              className="w-full min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3 py-2 text-sm bg-white"
+          {submitMsg && (
+            <div
+              className={`p-3.5 rounded-xl border text-sm font-medium space-y-1 ${
+                submitOk
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-red-50 border-red-200 text-red-800'
+              }`}
             >
-              <option value="">Kategori Seç (Opsiyonel)</option>
-              {categories.map((c) => (
-                <option key={c.id} value={c.slug}>{c.name}</option>
-              ))}
-            </select>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <input
-                type="text"
-                required
-                maxLength={80}
-                value={contactName}
-                onChange={(e) => setContactName(e.target.value)}
-                placeholder="Adın (Örn: Mete Y.)"
-                className="min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2 text-sm"
-              />
-              <input
-                type="text"
-                required
-                maxLength={120}
-                value={contactInfo}
-                onChange={(e) => setContactInfo(e.target.value)}
-                placeholder="Telefon veya E-posta (Gizli tutulur)"
-                className="min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2 text-sm"
-              />
+              <div>{submitMsg}</div>
+              {submitOk && (
+                <Link href="/hesabim" className="inline-block text-xs font-bold underline text-emerald-900">
+                  Taleplerimi Hesabım sayfasında gör →
+                </Link>
+              )}
             </div>
-
-            <label className="flex items-start gap-2 text-xs text-[#334E68]">
-              <input
-                type="checkbox"
-                checked={kvkkAccepted}
-                onChange={(e) => setKvkkAccepted(e.target.checked)}
-                className="mt-0.5"
-              />
-              <span>
-                İletişim bilgilerimin herkese açık yayınlanmayacağını biliyor, talebimin yalnızca yanıt süreci için işlenmesini onaylıyorum.
-              </span>
-            </label>
-
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full min-h-[46px] rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] text-white font-bold text-sm disabled:opacity-50"
-            >
-              {submitting ? 'Gönderiliyor...' : 'Talebi Panoya Bırak'}
-            </button>
-          </form>
+          )}
         </section>
 
-        {/* Sağ: Açık Talepler Panosu */}
         <section className="lg:col-span-7 space-y-4">
           <div className="bg-white border border-[#D9E2EC] rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-base sm:text-lg font-bold text-[#102A43]">
-                Açık Talepler ({needs.length})
-              </h2>
-              <p className="text-xs text-[#627D98]">
-                {myBusinesses.length > 0
-                  ? 'İşletme hesabınla giriş yaptın — uygun taleplere doğrudan yanıt bırakabilirsin.'
-                  : 'İşletme sahibiysen giriş yapıp bu taleplere "Bende var" yanıtı verebilirsin.'}
-              </p>
+              <h2 className="text-base sm:text-lg font-bold text-[#102A43]">Açık İhtiyaçlar ({needs.length})</h2>
+              <p className="text-xs text-[#627D98]">Ankara&apos;da şu an parça veya usta arayan kullanıcılar</p>
             </div>
-
             <select
               value={filterDistrict}
-              onChange={(e) => {
-                setFilterDistrict(e.target.value);
-                loadNeeds(e.target.value);
-              }}
-              className="min-h-[40px] px-3 py-1.5 rounded-xl border border-[#D9E2EC] bg-white text-xs sm:text-sm font-semibold"
+              onChange={(e) => setFilterDistrict(e.target.value)}
+              className="min-h-[40px] border border-[#D9E2EC] rounded-xl px-3 py-1.5 text-sm bg-white font-medium"
             >
-              <option value="">Tüm Ankara</option>
+              <option value="">Tüm İlçeler</option>
               {ANKARA_DISTRICTS.map((d) => (
                 <option key={d} value={d}>{d}</option>
               ))}
             </select>
           </div>
 
-          {replyStatus && (
-            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs sm:text-sm font-semibold text-emerald-800">
-              {replyStatus}
-            </div>
-          )}
-
           {loading ? (
-            <div className="bg-white border border-[#D9E2EC] rounded-2xl p-8 text-center text-sm text-[#627D98]">
+            <div className="bg-white border border-[#D9E2EC] rounded-2xl p-8 text-center text-sm text-[#486581]">
               Talepler yükleniyor...
             </div>
           ) : needs.length === 0 ? (
-            <div className="bg-white border border-[#D9E2EC] rounded-2xl p-8 text-center text-sm text-[#627D98]">
-              Bu bölgede henüz açık talep yok. İlk talebi soldaki formdan bırakabilirsin.
+            <div className="bg-white border border-[#D9E2EC] rounded-2xl p-8 text-center text-sm text-[#486581]">
+              Bu ilçede henüz açık talep yok. İlk talebi soldaki formdan bırakabilirsin.
             </div>
           ) : (
-            <div className="space-y-3.5">
-              {needs.map((n) => (
-                <article key={n.id} className="bg-white border border-[#D9E2EC] rounded-2xl p-4 sm:p-5 space-y-3">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <h3 className="text-base font-bold text-[#102A43]">{n.title}</h3>
-                      <div className="text-xs text-[#627D98] mt-0.5">
-                        {n.contact_name} · {n.district}{n.bazaar_tag ? ` / ${n.bazaar_tag}` : ''}
-                      </div>
+            <div className="space-y-3">
+              {needs.map((need) => (
+                <article key={need.id} className="bg-white border border-[#D9E2EC] rounded-2xl p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs font-bold px-2.5 py-1 rounded-md bg-[#EBF4FF] text-[#1E40AF]">
+                        {need.district}
+                      </span>
+                      {need.bazaar_tag && (
+                        <span className="text-xs font-bold px-2.5 py-1 rounded-md bg-indigo-50 text-indigo-800">
+                          📍 {need.bazaar_tag}
+                        </span>
+                      )}
                     </div>
-                    <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
-                      {n.responses.length} işletme yanıtı
+                    <span className="text-xs text-[#627D98]">
+                      {need.requester_name || 'Ankara Kullanıcısı'}
                     </span>
                   </div>
 
-                  {n.description && (
-                    <p className="text-sm text-[#334E68]">{n.description}</p>
-                  )}
+                  <div>
+                    <h3 className="text-base font-bold text-[#102A43]">{need.title}</h3>
+                    <p className="text-sm text-[#486581] mt-1">{need.description}</p>
+                  </div>
 
-                  {/* İşletme yanıtları */}
-                  {n.responses.length > 0 && (
+                  {Array.isArray(need.responses) && need.responses.length > 0 ? (
                     <div className="space-y-2 pt-2 border-t border-[#E2E8F0]">
-                      {n.responses.map((r) => (
-                        <div key={r.id} className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-1">
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                            <Link
-                              href={`/isletme/${r.business_id}`}
-                              className="font-bold text-emerald-900 hover:underline"
-                            >
-                              ✓ {r.business_name} ({r.business_district})
-                            </Link>
-                            {r.price_note && (
-                              <span className="font-semibold text-emerald-800">{r.price_note}</span>
+                      <div className="text-xs font-bold text-emerald-800">
+                        Esnaf Yanıtları ({need.responses.length})
+                      </div>
+                      {need.responses.map((resp) => (
+                        <div key={resp.id} className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-sm space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-emerald-950">{resp.business_name}</span>
+                            {resp.business_id && (
+                              <Link
+                                href={`/isletme/${resp.business_id}`}
+                                className="text-xs font-bold text-[#1D4ED8] hover:underline"
+                              >
+                                İşletmeye Git →
+                              </Link>
                             )}
                           </div>
-                          <p className="text-xs sm:text-sm text-[#102A43]">{r.message}</p>
-                          <div className="text-[11px] text-[#486581]">
-                            Fiyat ve stok için gitmeden işletmeden teyit alınız.
-                          </div>
+                          <p className="text-emerald-900">{resp.message}</p>
                         </div>
                       ))}
                     </div>
-                  )}
-
-                  {/* İşletme sahibi yanıt formu */}
-                  {myBusinesses.length > 0 && (
-                    <div className="pt-2 border-t border-[#E2E8F0]">
-                      {replyOpenId === n.id ? (
-                        <form onSubmit={(e) => handleRespond(e, n.id)} className="space-y-2.5">
-                          <select
-                            value={replyBizId}
-                            onChange={(e) => setReplyBizId(e.target.value)}
-                            className="w-full min-h-[40px] border border-[#BCCCDC] rounded-xl px-3 text-xs sm:text-sm bg-white"
-                          >
-                            {myBusinesses.map((b) => (
-                              <option key={b.id} value={b.id}>{b.name}</option>
-                            ))}
-                          </select>
-                          <textarea
-                            rows={2}
-                            required
-                            maxLength={500}
-                            value={replyMessage}
-                            onChange={(e) => setReplyMessage(e.target.value)}
-                            placeholder="Örn: Bu parça elimizde mevcut, gelmeden önce arayabilirsiniz."
-                            className="w-full border border-[#BCCCDC] rounded-xl px-3 py-2 text-xs sm:text-sm"
-                          />
-                          <div className="flex flex-wrap gap-2">
-                            <input
-                              type="text"
-                              maxLength={120}
-                              value={replyPrice}
-                              onChange={(e) => setReplyPrice(e.target.value)}
-                              placeholder="Tahmini fiyat notu (opsiyonel)"
-                              className="flex-1 min-h-[40px] border border-[#BCCCDC] rounded-xl px-3 text-xs sm:text-sm"
-                            />
-                            <button
-                              type="submit"
-                              className="px-4 min-h-[40px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold"
-                            >
-                              Gönder
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setReplyOpenId(null)}
-                              className="px-3 min-h-[40px] rounded-xl border border-[#D9E2EC] text-xs font-semibold"
-                            >
-                              İptal
-                            </button>
-                          </div>
-                        </form>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setReplyOpenId(n.id)}
-                          className="text-xs sm:text-sm font-bold text-[#1D4ED8] hover:underline"
-                        >
-                          + Bende Var / Yanıt Bırak
-                        </button>
-                      )}
+                  ) : (
+                    <div className="text-xs text-[#627D98] pt-2 border-t border-[#E2E8F0]">
+                      Henüz esnaf yanıtı yok. İşletme sahibiysen{' '}
+                      <Link href="/isletme-paneli" className="text-[#1D4ED8] font-bold hover:underline">
+                        İşletme Paneli
+                      </Link>
+                      &apos;nden yanıt verebilirsin.
                     </div>
                   )}
                 </article>

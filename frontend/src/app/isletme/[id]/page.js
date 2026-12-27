@@ -11,9 +11,13 @@ export default function BusinessProfilePage() {
   const { id } = useParams();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [token, setToken] = useState('');
+  const [currentUser, setCurrentUser] = useState(null);
+
   const [contactName, setContactName] = useState('');
   const [message, setMessage] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
+  const [statusOk, setStatusOk] = useState(true);
   const [isFav, setIsFav] = useState(false);
 
   const [rating, setRating] = useState(5);
@@ -42,6 +46,14 @@ export default function BusinessProfilePage() {
     try {
       const saved = JSON.parse(localStorage.getItem('nb_favorites') || '[]');
       setIsFav(Array.isArray(saved) && saved.includes(id));
+
+      const savedToken = localStorage.getItem('nb_token') || '';
+      const savedUser = JSON.parse(localStorage.getItem('nb_user') || 'null');
+      setToken(savedToken);
+      setCurrentUser(savedUser);
+      if (savedUser?.full_name) {
+        setContactName(savedUser.full_name);
+      }
     } catch {}
     loadBusiness();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -52,6 +64,7 @@ export default function BusinessProfilePage() {
       const saved = JSON.parse(localStorage.getItem('nb_favorites') || '[]');
       const next = isFav ? saved.filter((x) => x !== id) : [...saved, id];
       localStorage.setItem('nb_favorites', JSON.stringify(next));
+      window.dispatchEvent(new Event('nb-favorites-changed'));
       setIsFav(!isFav);
     } catch {}
   }
@@ -59,21 +72,40 @@ export default function BusinessProfilePage() {
   async function handleInquiry(e) {
     e.preventDefault();
     setStatusMsg('');
+    if (!token) {
+      setStatusOk(false);
+      setStatusMsg('Soru göndermek ve yanıtları görmek için önce giriş yapmalısın.');
+      return;
+    }
+
     try {
       const res = await fetch(`${API_URL}/api/businesses/${id}/inquiries`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
         body: JSON.stringify({ contactName, message })
       });
       const out = await res.json();
+      if (res.status === 401) {
+        localStorage.removeItem('nb_token');
+        localStorage.removeItem('nb_user');
+        setToken('');
+        setCurrentUser(null);
+        setStatusOk(false);
+        setStatusMsg('Oturum süren dolmuş. Lütfen Hesabım sayfasından tekrar giriş yap.');
+        return;
+      }
+      setStatusOk(res.ok);
       if (res.ok) {
-        setStatusMsg(out.message || 'Teyit talebiniz işletmeye iletildi.');
-        setContactName('');
+        setStatusMsg(out.message || 'Sorun işletmeye iletildi. Yanıt geldiğinde Hesabım sayfasında görünecek.');
         setMessage('');
       } else {
         setStatusMsg(out.error || 'Talep gönderilemedi.');
       }
     } catch {
+      setStatusOk(false);
       setStatusMsg('Sunucuya bağlanılamadı. Lütfen tekrar dene.');
     }
   }
@@ -81,10 +113,8 @@ export default function BusinessProfilePage() {
   async function handleReview(e) {
     e.preventDefault();
     setReviewMsg('');
-    let token = '';
-    try { token = localStorage.getItem('nb_token') || ''; } catch {}
     if (!token) {
-      setReviewMsg('Değerlendirme yazmak için önce İşletme Paneli / Giriş ekranından oturum açmalısın.');
+      setReviewMsg('Değerlendirme yazmak için önce Hesabım sayfasından oturum açmalısın.');
       return;
     }
     try {
@@ -119,7 +149,9 @@ export default function BusinessProfilePage() {
       const out = await res.json();
       setReportOk(res.ok);
       setReportMsg(out.message || out.error);
-      if (res.ok) setReportReason('');
+      if (res.ok) {
+        setReportReason('');
+      }
     } catch {
       setReportOk(false);
       setReportMsg('Bildirim gönderilemedi. Lütfen tekrar dene.');
@@ -139,7 +171,8 @@ export default function BusinessProfilePage() {
     );
   }
 
-  const { business, items = [], reviews = [], answered_inquiries = [] } = data;
+  const { business, items = [], reviews = [] } = data;
+  const answeredInquiries = (data.answered_inquiries || data.inquiries || []).filter((q) => q.reply_message);
   const telHref = business.phone ? `tel:${business.phone.replace(/[^0-9+]/g, '')}` : null;
   const waHref = buildWhatsAppUrl(business.phone, business.name);
   const mapsHref = buildMapsUrl({
@@ -151,13 +184,19 @@ export default function BusinessProfilePage() {
   const openStatus = getOpenStatus(business.opening_hours);
 
   return (
-    <div className="min-h-screen bg-[#F5F7FA] text-[#102A43] py-6 px-4 sm:px-6">
+    <div className="min-h-screen bg-[#F5F7FA] text-[#102A43] py-6 px-4 sm:px-6 pb-24 md:pb-10">
       <div className="max-w-4xl mx-auto space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Link href="/" className="inline-flex items-center text-base font-semibold text-[#102A43] hover:text-[#1D4ED8]">
             ← Ana Sayfaya Dön
           </Link>
           <div className="flex items-center gap-2">
+            <Link
+              href="/hesabim"
+              className="px-3.5 py-2 rounded-xl text-sm font-semibold border border-[#D9E2EC] bg-white text-[#102A43] hover:bg-[#F0F4F8]"
+            >
+              {currentUser ? `Hesabım (${currentUser.full_name?.split(' ')[0]})` : 'Giriş Yap'}
+            </Link>
             <button
               type="button"
               onClick={() => setShowReport((v) => !v)}
@@ -223,8 +262,13 @@ export default function BusinessProfilePage() {
                 </span>
               )}
               <span className="text-xs font-bold px-2.5 py-1 rounded-md bg-[#EBF4FF] text-[#1E40AF]">
-                {business.district}{business.bazaar_tag ? ` / ${business.bazaar_tag}` : ''}, {business.city}
+                {business.district}, {business.city}
               </span>
+              {business.bazaar_tag && (
+                <span className="text-xs font-bold px-2.5 py-1 rounded-md bg-indigo-50 text-indigo-800">
+                  📍 {business.bazaar_tag}
+                </span>
+              )}
               {openStatus.isOpen !== null && (
                 <span
                   className={`text-xs font-bold px-2.5 py-1 rounded-md ${
@@ -319,66 +363,94 @@ export default function BusinessProfilePage() {
             </div>
           </div>
 
-          <div className="bg-white border border-[#D9E2EC] rounded-2xl p-6 space-y-4">
-            <div>
-              <h2 className="text-lg font-bold text-[#102A43] mb-1">İşletmeye Sor / Stok Teyit Et</h2>
-              <p className="text-sm text-[#627D98]">
-                Gitmeden önce aradığın parça veya hizmetin durumunu sorabilirsin.
-              </p>
-            </div>
-            <form onSubmit={handleInquiry} className="space-y-3">
-              <input
-                type="text"
-                value={contactName}
-                onChange={(e) => setContactName(e.target.value)}
-                placeholder="Adınız (İsteğe bağlı)"
-                className="w-full min-h-[46px] border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2 text-base"
-              />
-              <textarea
-                rows={3}
-                required
-                value={message}
-                onChange={(e) => setMessage(e.target.value)}
-                placeholder="Örn: Eski laptopum için bu parça elinizde var mı, ortalama fiyat nedir?"
-                className="w-full border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2.5 text-base"
-              />
-              <button
-                type="submit"
-                className="w-full min-h-[48px] rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] text-white font-bold text-base transition-colors"
-              >
-                Teyit Talebi Gönder
-              </button>
-            </form>
-            {statusMsg && (
-              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-sm font-medium text-emerald-800">
-                {statusMsg}
+          <div className="bg-white border border-[#D9E2EC] rounded-2xl p-6">
+            <h2 className="text-lg font-bold text-[#102A43] mb-1">İşletmeye Sor / Stok Teyit Et</h2>
+            <p className="text-sm text-[#627D98] mb-4">
+              Gitmeden önce aradığın parça veya hizmetin durumunu sorabilir, yanıtı hesabından takip edebilirsin.
+            </p>
+
+            {!token ? (
+              <div className="p-5 rounded-xl bg-[#F8FAFC] border-2 border-dashed border-[#BCCCDC] space-y-3 text-center">
+                <p className="text-sm font-semibold text-[#102A43]">
+                  İşletmeye soru sormak ve yanıtını görebilmek için ücretsiz hesabınla giriş yapmalısın.
+                </p>
+                <p className="text-xs text-[#627D98]">
+                  Böylece esnaf yanıt verdiğinde mesajın kaybolmaz, Hesabım ekranında anında görünür.
+                </p>
+                <Link
+                  href="/hesabim"
+                  className="inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] text-white text-sm font-bold transition-colors"
+                >
+                  Giriş Yap / Hesap Aç
+                </Link>
               </div>
+            ) : (
+              <form onSubmit={handleInquiry} className="space-y-3">
+                <div className="text-xs font-semibold text-[#486581] bg-[#F0F4F8] px-3 py-2 rounded-lg">
+                  Oturum: <span className="text-[#102A43]">{currentUser?.full_name || currentUser?.email}</span>
+                </div>
+                <input
+                  type="text"
+                  value={contactName}
+                  onChange={(e) => setContactName(e.target.value)}
+                  placeholder="Adınız"
+                  className="w-full min-h-[46px] border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2 text-base"
+                />
+                <textarea
+                  rows={3}
+                  required
+                  value={message}
+                  onChange={(e) => setMessage(e.target.value)}
+                  placeholder="Örn: Eski laptopum için bu parça elinizde var mı, ortalama fiyat nedir?"
+                  className="w-full border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2.5 text-base"
+                />
+                <button
+                  type="submit"
+                  className="w-full min-h-[48px] rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] text-white font-bold text-base transition-colors"
+                >
+                  Teyit Talebi Gönder
+                </button>
+              </form>
             )}
 
-            {/* İşletmenin Yanıtladığı Sorular */}
-            {answered_inquiries.length > 0 && (
-              <div className="pt-4 border-t border-[#E2E8F0] space-y-3">
-                <h3 className="text-sm font-bold text-[#102A43]">
-                  Sorulan Sorular &amp; İşletme Yanıtları ({answered_inquiries.length})
-                </h3>
-                <div className="space-y-2.5">
-                  {answered_inquiries.map((qa) => (
-                    <div key={qa.id} className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-2">
-                      <div>
-                        <div className="text-xs font-bold text-[#486581]">{qa.contact_name} sordu:</div>
-                        <p className="text-sm text-[#102A43] mt-0.5">{qa.message}</p>
-                      </div>
-                      <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200">
-                        <div className="text-xs font-bold text-emerald-900">✓ {business.name} yanıtı:</div>
-                        <p className="text-sm text-emerald-950 mt-0.5">{qa.reply_message}</p>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+            {statusMsg && (
+              <div
+                className={`mt-3 p-3.5 rounded-xl border text-sm font-medium space-y-1.5 ${
+                  statusOk
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-red-50 border-red-200 text-red-800'
+                }`}
+              >
+                <div>{statusMsg}</div>
+                {statusOk && (
+                  <Link href="/hesabim" className="inline-block text-xs font-bold underline text-emerald-900">
+                    Sorularımı ve yanıtları Hesabım sayfasında gör →
+                  </Link>
+                )}
               </div>
             )}
           </div>
         </div>
+
+        {answeredInquiries.length > 0 && (
+          <section className="bg-white border border-[#D9E2EC] rounded-2xl p-6 space-y-4">
+            <h2 className="text-lg font-bold text-[#102A43]">
+              İşletmenin Yanıtladığı Sorular ({answeredInquiries.length})
+            </h2>
+            <div className="space-y-3">
+              {answeredInquiries.map((q) => (
+                <div key={q.id} className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-2">
+                  <div className="text-sm font-semibold text-[#102A43]">
+                    Soru ({q.contact_name || 'Kullanıcı'}): <span className="font-normal text-[#334E68]">{q.message}</span>
+                  </div>
+                  <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-sm text-emerald-900">
+                    <span className="font-bold">İşletme Yanıtı:</span> {q.reply_message}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         <section className="bg-white border border-[#D9E2EC] rounded-2xl p-6 space-y-5">
           <h2 className="text-lg font-bold text-[#102A43]">Kullanıcı Değerlendirmeleri ({reviews.length})</h2>
@@ -424,7 +496,16 @@ export default function BusinessProfilePage() {
             <button type="submit" className="px-5 py-2.5 rounded-xl bg-[#102A43] hover:bg-[#1D4ED8] text-white text-sm font-bold">
               Değerlendirme Gönder
             </button>
-            {reviewMsg && <div className="text-sm font-medium text-[#1E40AF]">{reviewMsg}</div>}
+            {reviewMsg && (
+              <div className="text-sm font-medium text-[#1E40AF]">
+                {reviewMsg}{' '}
+                {!token && (
+                  <Link href="/hesabim" className="underline font-bold">
+                    Hesabım sayfasına git →
+                  </Link>
+                )}
+              </div>
+            )}
           </form>
         </section>
       </div>

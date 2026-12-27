@@ -10,6 +10,7 @@ async function ensureNeedsTables() {
   await db.query(`
     CREATE TABLE IF NOT EXISTS need_requests (
       id SERIAL PRIMARY KEY,
+      user_id UUID,
       title TEXT NOT NULL,
       description TEXT DEFAULT '',
       category_slug TEXT DEFAULT '',
@@ -21,6 +22,7 @@ async function ensureNeedsTables() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `);
+  await db.query(`ALTER TABLE need_requests ADD COLUMN IF NOT EXISTS user_id UUID`);
   await db.query(`
     CREATE TABLE IF NOT EXISTS need_responses (
       id SERIAL PRIMARY KEY,
@@ -33,6 +35,46 @@ async function ensureNeedsTables() {
   `);
   needsSchemaChecked = true;
 }
+
+// Giriş yapmış kullanıcının kendi talepleri ve esnaf yanıtları
+router.get('/mine', requireAuth, async (req, res) => {
+  try {
+    await ensureNeedsTables();
+    const needsRes = await db.query(
+      `SELECT id, title, description, category_slug, district, bazaar_tag, status, created_at
+       FROM need_requests
+       WHERE user_id = $1
+       ORDER BY created_at DESC
+       LIMIT 30`,
+      [req.user.id]
+    );
+    const needs = needsRes.rows;
+    if (needs.length === 0) return res.json({ needs: [] });
+
+    const needIds = needs.map((n) => n.id);
+    const respRes = await db.query(
+      `SELECT r.id, r.need_id, r.business_id, r.message, r.price_note, r.created_at,
+              b.name AS business_name, b.district AS business_district, b.phone AS business_phone
+       FROM need_responses r
+       JOIN businesses b ON b.id = r.business_id
+       WHERE r.need_id = ANY($1::int[])
+       ORDER BY r.created_at DESC`,
+      [needIds]
+    );
+
+    const byNeed = new Map();
+    for (const r of respRes.rows) {
+      if (!byNeed.has(r.need_id)) byNeed.set(r.need_id, []);
+      byNeed.get(r.need_id).push(r);
+    }
+
+    return res.json({
+      needs: needs.map((n) => ({ ...n, responses: byNeed.get(n.id) || [] }))
+    });
+  } catch {
+    return res.status(500).json({ error: 'Talepleriniz alınamadı.' });
+  }
+});
 
 // Herkese açık İhtiyaç Panosu (KVKK gereği iletişim bilgisi gizlenir)
 router.get('/', async (req, res) => {
@@ -64,9 +106,7 @@ router.get('/', async (req, res) => {
     );
 
     const needs = needsRes.rows;
-    if (needs.length === 0) {
-      return res.json({ needs: [] });
-    }
+    if (needs.length === 0) return res.json({ needs: [] });
 
     const needIds = needs.map((n) => n.id);
     const respRes = await db.query(
@@ -85,19 +125,16 @@ router.get('/', async (req, res) => {
       byNeed.get(r.need_id).push(r);
     }
 
-    const enriched = needs.map((n) => ({
-      ...n,
-      responses: byNeed.get(n.id) || []
-    }));
-
-    return res.json({ needs: enriched });
+    return res.json({
+      needs: needs.map((n) => ({ ...n, responses: byNeed.get(n.id) || [] }))
+    });
   } catch {
     return res.status(500).json({ error: 'İhtiyaç panosu yüklenemedi.' });
   }
 });
 
-// Yeni müşteri talebi oluşturma ("Bulamadım, Talep Bırak")
-router.post('/', async (req, res) => {
+// Yeni müşteri talebi oluşturma (Hesap zorunlu)
+router.post('/', requireAuth, async (req, res) => {
   try {
     await ensureNeedsTables();
     const title = String(req.body?.title || '').trim().slice(0, 140);
@@ -105,8 +142,8 @@ router.post('/', async (req, res) => {
     const categorySlug = String(req.body?.categorySlug || '').trim().slice(0, 60);
     const district = String(req.body?.district || '').trim().slice(0, 60);
     const bazaarTag = String(req.body?.bazaarTag || '').trim().slice(0, 60);
-    const contactName = String(req.body?.contactName || '').trim().slice(0, 80);
-    const contactInfo = String(req.body?.contactInfo || '').trim().slice(0, 120);
+    const contactName = String(req.body?.contactName || '').trim().slice(0, 80) || req.user.email.split('@')[0];
+    const contactInfo = String(req.body?.contactInfo || req.user.email || '').trim().slice(0, 120);
     const kvkkAccepted = Boolean(req.body?.kvkkAccepted);
 
     if (!kvkkAccepted) {
@@ -118,19 +155,16 @@ router.post('/', async (req, res) => {
     if (!district) {
       return res.status(400).json({ error: 'Lütfen bir Ankara ilçesi seçin.' });
     }
-    if (contactName.length < 2 || contactInfo.length < 5) {
-      return res.status(400).json({ error: 'Adınız ve ulaşabileceğimiz telefon/e-posta bilgisi zorunludur.' });
-    }
 
     const { rows } = await db.query(
-      `INSERT INTO need_requests (title, description, category_slug, district, bazaar_tag, contact_name, contact_info)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
+      `INSERT INTO need_requests (user_id, title, description, category_slug, district, bazaar_tag, contact_name, contact_info)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
        RETURNING id, title, district, bazaar_tag, status, created_at`,
-      [title, description, categorySlug, district, bazaarTag, contactName, contactInfo]
+      [req.user.id, title, description, categorySlug, district, bazaarTag, contactName, contactInfo]
     );
 
     return res.status(201).json({
-      message: 'Talebiniz Ankara İhtiyaç Panosu\'na eklendi. Uygun işletmeler size buradan yanıt verebilir.',
+      message: 'Talebiniz Ankara İhtiyaç Panosu\'na eklendi. Gelen yanıtları Hesabım sayfasından takip edebilirsiniz.',
       need: rows[0]
     });
   } catch {
@@ -138,7 +172,7 @@ router.post('/', async (req, res) => {
   }
 });
 
-// İşletmelerin açık taleplere "Bende var / Yapabilirim" yanıtı bırakması
+// İşletmelerin açık taleplere yanıt bırakması
 router.post('/:id/respond', requireAuth, requireRole('business', 'admin'), async (req, res) => {
   try {
     await ensureNeedsTables();

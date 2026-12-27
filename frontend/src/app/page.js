@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ANKARA_DISTRICTS, ANKARA_BAZAARS } from '../data/ankaraDistricts';
+import { ANKARA_DISTRICTS } from '../data/ankaraDistricts';
 import { buildMapsUrl, buildWhatsAppUrl, getOpenStatus } from '../utils/businessHelpers';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || '/backend';
@@ -12,6 +12,23 @@ const QUICK_EXAMPLES = [
   { label: 'Kitap ciltleme', value: 'kitap' },
   { label: 'Cam kesimi', value: 'cam' },
   { label: 'Elektronik tamir', value: 'elektronik' }
+];
+
+const ANKARA_BAZAARS = [
+  'Konya Sokak',
+  'Ulus',
+  'Siteler',
+  'Kızılay',
+  'Olgunlar',
+  'Zafer Çarşısı',
+  'Maltepe Pazarı',
+  'OSTİM',
+  'İvedik OSB',
+  'Bahçelievler',
+  'Tunalı Hilmi',
+  'Batıkent',
+  'Çayyolu / Ümitköy',
+  'Demetevler'
 ];
 
 function CategoryIcon({ slug }) {
@@ -77,6 +94,7 @@ export default function HomePage() {
   const [sortBy, setSortBy] = useState('verified');
   const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
   const [smartAnalysis, setSmartAnalysis] = useState(null);
+  const [currentUser, setCurrentUser] = useState(null);
 
   const [favorites, setFavorites] = useState([]);
   const [recentSearches, setRecentSearches] = useState([]);
@@ -90,8 +108,10 @@ export default function HomePage() {
     try {
       const savedFavs = JSON.parse(localStorage.getItem('nb_favorites') || '[]');
       const savedRecents = JSON.parse(localStorage.getItem('nb_recent_searches') || '[]');
+      const savedUser = JSON.parse(localStorage.getItem('nb_user') || 'null');
       if (Array.isArray(savedFavs)) setFavorites(savedFavs);
       if (Array.isArray(savedRecents)) setRecentSearches(savedRecents);
+      if (savedUser) setCurrentUser(savedUser);
 
       const urlParams = new URLSearchParams(window.location.search);
       if (urlParams.get('tab') === 'kaydedilenler') {
@@ -275,18 +295,15 @@ export default function HomePage() {
     return list;
   }, [results, showFavoritesOnly, openNowOnly, favorites, sortBy]);
 
-  const hasActiveFilters = Boolean(
-    query || selectedCategory || district || selectedBazaar || itemType || verifiedOnly || openNowOnly || showFavoritesOnly
-  );
+  const hasActiveFilters = Boolean(query || selectedCategory || district || selectedBazaar || itemType || verifiedOnly || openNowOnly || showFavoritesOnly);
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F5F7FA] text-[#102A43]">
-      {/* Üst Çubuk */}
+    <div className="min-h-screen flex flex-col bg-[#F5F7FA] text-[#102A43] pb-16 md:pb-0">
       <header className="bg-white border-b border-[#D9E2EC] sticky top-0 z-30">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3">
           <button type="button" onClick={resetAll} className="flex items-center gap-2.5 text-left min-w-0">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/icon.svg" alt="NeredeBulurum" className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl shrink-0 shadow-sm" />
+            <img src="/icon.svg" alt="NeredeBulurum Logo" className="w-9 h-9 rounded-xl shrink-0" />
             <div className="min-w-0">
               <div className="font-extrabold text-[#102A43] text-base sm:text-lg leading-none truncate">
                 NeredeBulurum?
@@ -298,6 +315,13 @@ export default function HomePage() {
           </button>
 
           <div className="hidden md:flex items-center gap-2">
+            <Link
+              href="/talep-birak"
+              className="min-h-[40px] px-3.5 py-2 rounded-xl text-sm font-semibold bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 transition-colors inline-flex items-center"
+            >
+              Talep Bırak
+            </Link>
+
             <button
               type="button"
               onClick={() => setShowFavoritesOnly((v) => !v)}
@@ -318,10 +342,10 @@ export default function HomePage() {
             </button>
 
             <Link
-              href="/talep-birak"
+              href="/hesabim"
               className="min-h-[40px] px-3.5 py-2 rounded-xl text-sm font-semibold border border-[#D9E2EC] bg-white hover:bg-[#F0F4F8] text-[#102A43] transition-colors inline-flex items-center"
             >
-              Talep Bırak
+              {currentUser ? `Hesabım (${currentUser.full_name?.split(' ')[0]})` : 'Hesabım'}
             </Link>
 
             <Link
@@ -333,20 +357,21 @@ export default function HomePage() {
           </div>
 
           <div className="flex md:hidden items-center gap-2">
-            <Link
-              href="/talep-birak"
-              className="text-xs font-bold px-3 py-1.5 rounded-lg bg-[#EBF4FF] text-[#1E40AF]"
-            >
-              Talep Bırak
-            </Link>
-            {showFavoritesOnly && (
+            {showFavoritesOnly ? (
               <button
                 type="button"
                 onClick={() => setShowFavoritesOnly(false)}
-                className="text-xs font-bold px-3 py-1.5 rounded-lg bg-[#102A43] text-white"
+                className="text-xs font-bold px-3 py-1.5 rounded-lg bg-[#EBF4FF] text-[#1E40AF]"
               >
-                Tümü
+                Tümünü Gör
               </button>
+            ) : (
+              <Link
+                href="/talep-birak"
+                className="text-xs font-bold px-3 py-1.5 rounded-lg bg-amber-50 text-amber-900 border border-amber-200"
+              >
+                Talep Bırak
+              </Link>
             )}
           </div>
         </div>
@@ -370,7 +395,6 @@ export default function HomePage() {
               <input
                 id="mainSearch"
                 type="text"
-                maxLength={120}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Örnek: Eski bilgisayarım için parça"
@@ -401,7 +425,6 @@ export default function HomePage() {
             </button>
           </form>
 
-          {/* Hızlı arama çipleri */}
           <div className="mt-3.5 flex items-center gap-2 text-sm overflow-x-auto no-scrollbar pb-1">
             <span className="font-semibold text-[#627D98] shrink-0">
               {recentSearches.length > 0 ? 'Son:' : 'Örnek:'}
@@ -424,11 +447,31 @@ export default function HomePage() {
               </button>
             ))}
           </div>
+
+          <div className="mt-2.5 flex items-center gap-1.5 text-xs overflow-x-auto no-scrollbar pb-1">
+            <span className="font-bold text-[#486581] shrink-0 mr-1">Ankara Çarşıları:</span>
+            {ANKARA_BAZAARS.map((baz) => {
+              const active = selectedBazaar === baz;
+              return (
+                <button
+                  key={baz}
+                  type="button"
+                  onClick={() => setSelectedBazaar(active ? '' : baz)}
+                  className={`shrink-0 px-2.5 py-1 rounded-full font-semibold border transition-colors ${
+                    active
+                      ? 'bg-[#1D4ED8] text-white border-[#1D4ED8]'
+                      : 'bg-white text-[#334E68] border-[#D9E2EC] hover:border-[#1D4ED8]'
+                  }`}
+                >
+                  {baz}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </section>
 
-      <main className="max-w-5xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-7 flex-1 space-y-5 sm:space-y-6">
-        {/* Kategoriler */}
+      <main className="max-w-5xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-7 flex-1 space-y-5 sm:space-y-7">
         <section>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-2.5">
             {categories.map((cat) => {
@@ -448,47 +491,6 @@ export default function HomePage() {
                     <CategoryIcon slug={cat.slug} />
                   </span>
                   <span className="truncate">{cat.name}</span>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Ankara Semt & Çarşı Etiketleri */}
-        <section className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-xs sm:text-sm font-bold uppercase tracking-wide text-[#486581]">
-              Ankara Çarşı &amp; Semtler
-            </h2>
-            {selectedBazaar && (
-              <button
-                type="button"
-                onClick={() => setSelectedBazaar('')}
-                className="text-xs font-semibold text-[#1D4ED8] hover:underline"
-              >
-                Çarşı filtresini kaldır
-              </button>
-            )}
-          </div>
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-            {ANKARA_BAZAARS.map((b) => {
-              const active = selectedBazaar === b.name;
-              return (
-                <button
-                  key={b.name}
-                  type="button"
-                  title={`${b.district} · ${b.hint}`}
-                  onClick={() => setSelectedBazaar(active ? '' : b.name)}
-                  className={`shrink-0 px-3 py-2 rounded-xl border text-left transition-colors ${
-                    active
-                      ? 'bg-[#1D4ED8] text-white border-[#1D4ED8]'
-                      : 'bg-white text-[#102A43] border-[#D9E2EC] hover:border-[#1D4ED8]'
-                  }`}
-                >
-                  <div className="text-xs sm:text-sm font-bold leading-tight">{b.name}</div>
-                  <div className={`text-[11px] leading-tight mt-0.5 ${active ? 'text-blue-100' : 'text-[#627D98]'}`}>
-                    {b.hint}
-                  </div>
                 </button>
               );
             })}
@@ -522,11 +524,7 @@ export default function HomePage() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <h2 className="text-base sm:text-lg font-bold text-[#102A43]">
-                  {showFavoritesOnly
-                    ? 'Kaydettiğin işletmeler'
-                    : selectedBazaar
-                    ? `${selectedBazaar} çevresindeki işletmeler`
-                    : 'Yakınındaki işletmeler'}
+                  {showFavoritesOnly ? 'Kaydettiğin işletmeler' : 'Yakınındaki işletmeler'}
                 </h2>
                 <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-[#EBF4FF] text-[#1E40AF]">
                   {visibleResults.length} sonuç
@@ -619,17 +617,9 @@ export default function HomePage() {
                   ? 'Henüz kaydettiğin bir işletme yok.'
                   : openNowOnly
                   ? 'Şu an açık olan eşleşen işletme bulunamadı.'
-                  : selectedBazaar
-                  ? `${selectedBazaar} için henüz kayıtlı işletme bulunamadı.`
                   : 'Bu kriterlere uyan işletme bulunamadı.'}
               </p>
               <div className="flex flex-wrap items-center justify-center gap-2.5">
-                <Link
-                  href={query ? `/talep-birak?q=${encodeURIComponent(query)}` : '/talep-birak'}
-                  className="px-5 py-2.5 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] text-white text-sm font-bold"
-                >
-                  Bulamadım, Talep Bırak
-                </Link>
                 <button
                   type="button"
                   onClick={resetAll}
@@ -637,6 +627,12 @@ export default function HomePage() {
                 >
                   Tüm İşletmeleri Göster
                 </button>
+                <Link
+                  href="/talep-birak"
+                  className="px-5 py-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-sm font-bold hover:bg-amber-100"
+                >
+                  Bulamadım, Talep Bırak →
+                </Link>
               </div>
             </div>
           ) : (
@@ -803,6 +799,7 @@ export default function HomePage() {
         <div className="max-w-5xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
           <div className="font-semibold text-[#102A43]">NeredeBulurum? — Ankara Pilot</div>
           <div className="flex flex-wrap items-center gap-4">
+            <Link href="/hesabim" className="hover:text-[#1D4ED8] font-medium">Hesabım</Link>
             <Link href="/talep-birak" className="hover:text-[#1D4ED8] font-medium">Talep Bırak</Link>
             <Link href="/yasal" className="hover:text-[#1D4ED8] font-medium">KVKK &amp; Kullanım Koşulları</Link>
             <Link href="/admin" className="hover:text-[#1D4ED8] font-medium">Yönetici Paneli</Link>
