@@ -6,7 +6,7 @@ import Link from 'next/link';
 const API_URL = process.env.NEXT_PUBLIC_API_URL || '/backend';
 
 export default function MyAccountPage() {
-  const [mode, setMode] = useState('login'); // 'login' | 'register' | 'forgot'
+  const [mode, setMode] = useState('login');
   const [token, setToken] = useState('');
   const [user, setUser] = useState(null);
 
@@ -22,6 +22,10 @@ export default function MyAccountPage() {
   const [inquiries, setInquiries] = useState([]);
   const [myNeeds, setMyNeeds] = useState([]);
   const [loadingData, setLoadingData] = useState(false);
+
+  const [chatDrafts, setChatDrafts] = useState({});
+  const [chatBusyId, setChatBusyId] = useState('');
+  const [chatFeedback, setChatFeedback] = useState('');
 
   async function loadMyActivity(activeToken) {
     setLoadingData(true);
@@ -86,6 +90,38 @@ export default function MyAccountPage() {
     setUser(null);
     setInquiries([]);
     setMyNeeds([]);
+  }
+
+  async function handleSendFollowUp(inqId) {
+    const text = (chatDrafts[inqId] || '').trim();
+    if (text.length < 2) {
+      setChatFeedback('Lütfen en az 2 karakterlik bir mesaj yaz.');
+      return;
+    }
+    setChatBusyId(inqId);
+    setChatFeedback('');
+    try {
+      const res = await fetch(`${API_URL}/api/businesses/inquiries/${inqId}/messages`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ message: text, asRole: 'customer' })
+      });
+      const out = await res.json();
+      if (!res.ok) {
+        setChatFeedback(out.error || 'Mesaj gönderilemedi.');
+      } else {
+        setChatDrafts((prev) => ({ ...prev, [inqId]: '' }));
+        setChatFeedback('Mesajın işletmeye iletildi.');
+        loadMyActivity(token);
+      }
+    } catch {
+      setChatFeedback('Sunucuya bağlanılamadı.');
+    } finally {
+      setChatBusyId('');
+    }
   }
 
   async function handleAuthSubmit(e) {
@@ -199,7 +235,7 @@ export default function MyAccountPage() {
               <p className="text-sm text-[#486581]">
                 {mode === 'forgot'
                   ? 'Kayıtlı e-posta adresini yaz, şifre sıfırlama bağlantısını hemen gönderelim.'
-                  : 'İşletmelere parça sor, fotoğraf gönder ve esnaf yanıtlarını tek yerden takip et.'}
+                  : 'İşletmelere parça sor, fotoğraf gönder ve esnafla doğrudan yazış.'}
               </p>
             </div>
 
@@ -376,9 +412,15 @@ export default function MyAccountPage() {
               </div>
             </section>
 
+            {chatFeedback && (
+              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-sm font-semibold text-emerald-900">
+                {chatFeedback}
+              </div>
+            )}
+
             <section className="bg-white border border-[#D9E2EC] rounded-2xl p-5 sm:p-6 space-y-4">
               <h2 className="text-lg font-bold text-[#102A43]">
-                İşletmelere Sorduğum Sorular ({inquiries.length})
+                İşletmelerle Sohbetlerim ({inquiries.length})
               </h2>
 
               {loadingData ? (
@@ -391,19 +433,20 @@ export default function MyAccountPage() {
                   </Link>
                 </div>
               ) : (
-                <div className="space-y-3">
+                <div className="space-y-4">
                   {inquiries.map((inq) => {
                     const isNewReply = Boolean(inq.reply_message && !inq.customer_read_at);
+                    const thread = Array.isArray(inq.messages) ? inq.messages : [];
                     return (
                       <article
                         key={inq.id}
-                        className={`p-4 rounded-xl border space-y-2.5 ${
+                        className={`p-4 rounded-2xl border space-y-3 ${
                           isNewReply
                             ? 'bg-emerald-50/40 border-emerald-300'
                             : 'bg-[#F8FAFC] border-[#E2E8F0]'
                         }`}
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#E2E8F0]">
                           <Link
                             href={`/isletme/${inq.business_id}`}
                             className="font-bold text-base text-[#102A43] hover:text-[#1D4ED8]"
@@ -418,32 +461,80 @@ export default function MyAccountPage() {
                             )}
                             <span
                               className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${
-                                inq.reply_message
+                                inq.status === 'answered'
                                   ? 'bg-emerald-100 text-emerald-800'
                                   : 'bg-amber-100 text-amber-900'
                               }`}
                             >
-                              {inq.reply_message ? 'Yanıtlandı' : 'Yanıt Bekliyor'}
+                              {inq.status === 'answered' ? 'Yanıtlandı' : 'Yanıt Bekliyor'}
                             </span>
                           </div>
                         </div>
 
-                        <p className="text-sm text-[#334E68]">
-                          <strong>Sorun:</strong> {inq.message}
-                        </p>
-
-                        {inq.image_url && (
-                          <div className="w-40 h-28 rounded-lg overflow-hidden border border-[#D9E2EC] bg-white">
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img src={inq.image_url} alt="Gönderdiğin parça fotoğrafı" className="w-full h-full object-cover" />
+                        {/* Sohbet Balonları */}
+                        <div className="space-y-2.5">
+                          <div className="ml-auto max-w-[88%] p-3 rounded-2xl rounded-tr-sm bg-[#1D4ED8] text-white text-sm space-y-2">
+                            <div className="text-[11px] font-bold text-blue-100">Sen</div>
+                            <p>{inq.message}</p>
+                            {inq.image_url && (
+                              <div className="w-40 h-28 rounded-lg overflow-hidden border border-white/30 bg-white">
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img src={inq.image_url} alt="Gönderdiğin parça fotoğrafı" className="w-full h-full object-cover" />
+                              </div>
+                            )}
                           </div>
-                        )}
 
-                        {inq.reply_message && (
-                          <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-950">
-                            <span className="font-bold">İşletme Yanıtı:</span> {inq.reply_message}
-                          </div>
-                        )}
+                          {thread.length === 0 && inq.reply_message && (
+                            <div className="mr-auto max-w-[88%] p-3 rounded-2xl rounded-tl-sm bg-emerald-50 border border-emerald-200 text-sm text-emerald-950">
+                              <div className="text-[11px] font-bold text-emerald-800 mb-0.5">{inq.business_name}</div>
+                              <p>{inq.reply_message}</p>
+                            </div>
+                          )}
+
+                          {thread.map((m) => {
+                            const isMine = m.sender_role === 'customer';
+                            return (
+                              <div
+                                key={m.id}
+                                className={`max-w-[88%] p-3 rounded-2xl text-sm ${
+                                  isMine
+                                    ? 'ml-auto rounded-tr-sm bg-[#1D4ED8] text-white'
+                                    : 'mr-auto rounded-tl-sm bg-emerald-50 border border-emerald-200 text-emerald-950'
+                                }`}
+                              >
+                                <div className={`text-[11px] font-bold mb-0.5 ${isMine ? 'text-blue-100' : 'text-emerald-800'}`}>
+                                  {isMine ? 'Sen' : m.sender_name || inq.business_name}
+                                </div>
+                                <p>{m.body}</p>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {/* Esnafa Tekrar Cevap Yazma Alanı */}
+                        <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-[#E2E8F0]">
+                          <input
+                            type="text"
+                            value={chatDrafts[inq.id] || ''}
+                            onChange={(e) => setChatDrafts((prev) => ({ ...prev, [inq.id]: e.target.value }))}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleSendFollowUp(inq.id);
+                              }
+                            }}
+                            placeholder="Esnafa devam mesajı yaz (Örn: Saat kaçta geleyim, montaj dahil mi?)"
+                            className="flex-1 min-h-[42px] border-2 border-[#BCCCDC] rounded-xl px-3 py-1.5 text-sm bg-white"
+                          />
+                          <button
+                            type="button"
+                            disabled={chatBusyId === inq.id}
+                            onClick={() => handleSendFollowUp(inq.id)}
+                            className="min-h-[42px] px-4 py-2 rounded-xl bg-[#102A43] hover:bg-[#1D4ED8] disabled:opacity-60 text-white text-sm font-bold shrink-0"
+                          >
+                            {chatBusyId === inq.id ? 'Gönderiliyor...' : 'Gönder'}
+                          </button>
+                        </div>
                       </article>
                     );
                   })}

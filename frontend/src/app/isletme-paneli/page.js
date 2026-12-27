@@ -318,22 +318,22 @@ export default function BusinessPanelPage() {
     } catch {}
   }
 
-  async function handleReplyInquiry(inq) {
-    const replyMessage = (replyDrafts[inq.id] || '').trim();
-    if (replyMessage.length < 3) {
-      setPanelMsg('Lütfen en az 3 karakterlik bir yanıt yazın.');
+  async function handleSendBusinessMessage(inq) {
+    const text = (replyDrafts[inq.id] || '').trim();
+    if (text.length < 2) {
+      setPanelMsg('Lütfen en az 2 karakterlik bir yanıt yazın.');
       return;
     }
     setReplyBusyId(inq.id);
     setPanelMsg('');
     try {
-      const res = await fetch(`${API_URL}/api/businesses/${inq.business_id}/inquiries/${inq.id}/reply`, {
-        method: 'PATCH',
+      const res = await fetch(`${API_URL}/api/businesses/inquiries/${inq.id}/messages`, {
+        method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`
         },
-        body: JSON.stringify({ replyMessage })
+        body: JSON.stringify({ message: text, asRole: 'business' })
       });
       const out = await res.json();
       setPanelMsg(out.message || out.error);
@@ -497,70 +497,98 @@ export default function BusinessPanelPage() {
               </div>
             )}
 
-            {/* Gelen Müşteri Soruları ve Fotoğrafları */}
+            {/* Müşteri Sohbetleri */}
             <section className="bg-white border border-[#D9E2EC] rounded-2xl p-5 sm:p-6 space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-lg font-bold text-[#102A43]">
-                  Gelen Müşteri Soruları ({inquiries.length})
-                </h2>
-              </div>
+              <h2 className="text-lg font-bold text-[#102A43]">
+                Müşteri Sohbetleri &amp; Soruları ({inquiries.length})
+              </h2>
 
               {inquiries.length === 0 ? (
                 <p className="text-sm text-[#627D98]">Henüz gelen müşteri sorusu yok.</p>
               ) : (
                 <div className="space-y-4">
-                  {inquiries.map((inq) => (
-                    <div key={inq.id} className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <span className="font-bold text-[#102A43]">
-                          {inq.business_name} · Müşteri: {inq.contact_name || 'Kullanıcı'}
-                        </span>
-                        <span
-                          className={`font-bold px-2.5 py-0.5 rounded-full ${
-                            inq.reply_message ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'
-                          }`}
-                        >
-                          {inq.reply_message ? 'Yanıtlandı' : 'Yanıt Bekliyor'}
-                        </span>
-                      </div>
+                  {inquiries.map((inq) => {
+                    const thread = Array.isArray(inq.messages) ? inq.messages : [];
+                    return (
+                      <div key={inq.id} className="p-4 rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#E2E8F0] text-xs">
+                          <span className="font-bold text-[#102A43]">
+                            {inq.business_name} · Müşteri: {inq.contact_name || 'Kullanıcı'}
+                          </span>
+                          <span
+                            className={`font-bold px-2.5 py-0.5 rounded-full ${
+                              inq.status === 'answered' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'
+                            }`}
+                          >
+                            {inq.status === 'answered' ? 'Yanıtlandı' : 'Yanıt Bekliyor'}
+                          </span>
+                        </div>
 
-                      <p className="text-sm text-[#243B53]">{inq.message}</p>
-
-                      {inq.image_url && (
-                        <div className="space-y-1">
-                          <div className="text-xs font-bold text-[#486581]">Müşterinin Eklediği Parça Fotoğrafı:</div>
-                          <div className="w-48 h-36 rounded-xl overflow-hidden border border-[#BCCCDC] bg-white">
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img src={inq.image_url} alt="Müşteri parça fotoğrafı" className="w-full h-full object-cover" />
+                        <div className="space-y-2.5">
+                          <div className="mr-auto max-w-[88%] p-3 rounded-2xl rounded-tl-sm bg-white border border-[#D9E2EC] text-sm text-[#102A43] space-y-2">
+                            <div className="text-[11px] font-bold text-[#486581]">{inq.contact_name || 'Müşteri'}</div>
+                            <p>{inq.message}</p>
+                            {inq.image_url && (
+                              <div className="w-48 h-36 rounded-xl overflow-hidden border border-[#BCCCDC] bg-white">
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img src={inq.image_url} alt="Müşteri parça fotoğrafı" className="w-full h-full object-cover" />
+                              </div>
+                            )}
                           </div>
-                        </div>
-                      )}
 
-                      {inq.reply_message && (
-                        <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-sm text-emerald-950">
-                          <strong>Mevcut Yanıtınız:</strong> {inq.reply_message}
-                        </div>
-                      )}
+                          {thread.length === 0 && inq.reply_message && (
+                            <div className="ml-auto max-w-[88%] p-3 rounded-2xl rounded-tr-sm bg-[#1D4ED8] text-white text-sm">
+                              <div className="text-[11px] font-bold text-blue-100 mb-0.5">Siz ({inq.business_name})</div>
+                              <p>{inq.reply_message}</p>
+                            </div>
+                          )}
 
-                      <div className="flex flex-col sm:flex-row gap-2">
-                        <input
-                          type="text"
-                          value={replyDrafts[inq.id] || ''}
-                          onChange={(e) => setReplyDrafts((prev) => ({ ...prev, [inq.id]: e.target.value }))}
-                          placeholder={inq.reply_message ? 'Yanıtı güncelle...' : 'Örn: Evet elimizde var, fiyat 350 TL, bugün 18:00\'e kadar açığız.'}
-                          className="flex-1 min-h-[42px] border-2 border-[#BCCCDC] rounded-xl px-3 py-1.5 text-sm bg-white"
-                        />
-                        <button
-                          type="button"
-                          disabled={replyBusyId === inq.id}
-                          onClick={() => handleReplyInquiry(inq)}
-                          className="min-h-[42px] px-4 py-2 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-60 text-white text-sm font-bold shrink-0"
-                        >
-                          {replyBusyId === inq.id ? 'Gönderiliyor...' : inq.reply_message ? 'Yanıtı Güncelle' : 'Yanıt Gönder'}
-                        </button>
+                          {thread.map((m) => {
+                            const isMine = m.sender_role === 'business';
+                            return (
+                              <div
+                                key={m.id}
+                                className={`max-w-[88%] p-3 rounded-2xl text-sm ${
+                                  isMine
+                                    ? 'ml-auto rounded-tr-sm bg-[#1D4ED8] text-white'
+                                    : 'mr-auto rounded-tl-sm bg-white border border-[#D9E2EC] text-[#102A43]'
+                                }`}
+                              >
+                                <div className={`text-[11px] font-bold mb-0.5 ${isMine ? 'text-blue-100' : 'text-[#486581]'}`}>
+                                  {isMine ? `Siz (${inq.business_name})` : m.sender_name || inq.contact_name || 'Müşteri'}
+                                </div>
+                                <p>{m.body}</p>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-[#E2E8F0]">
+                          <input
+                            type="text"
+                            value={replyDrafts[inq.id] || ''}
+                            onChange={(e) => setReplyDrafts((prev) => ({ ...prev, [inq.id]: e.target.value }))}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleSendBusinessMessage(inq);
+                              }
+                            }}
+                            placeholder="Müşteriye yanıt yaz (Örn: Evet elimizde var, fiyat 350 TL, 18:00'e kadar açığız.)"
+                            className="flex-1 min-h-[42px] border-2 border-[#BCCCDC] rounded-xl px-3 py-1.5 text-sm bg-white"
+                          />
+                          <button
+                            type="button"
+                            disabled={replyBusyId === inq.id}
+                            onClick={() => handleSendBusinessMessage(inq)}
+                            className="min-h-[42px] px-4 py-2 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-60 text-white text-sm font-bold shrink-0"
+                          >
+                            {replyBusyId === inq.id ? 'Gönderiliyor...' : 'Gönder'}
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </section>

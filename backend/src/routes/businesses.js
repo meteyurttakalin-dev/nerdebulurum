@@ -16,9 +16,21 @@ async function ensureSchemaColumns() {
     await db.query(`ALTER TABLE inquiries ADD COLUMN IF NOT EXISTS replied_at TIMESTAMPTZ`);
     await db.query(`ALTER TABLE inquiries ADD COLUMN IF NOT EXISTS image_url TEXT`);
     await db.query(`ALTER TABLE inquiries ADD COLUMN IF NOT EXISTS customer_read_at TIMESTAMPTZ`);
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS inquiry_messages (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        inquiry_id UUID NOT NULL REFERENCES inquiries(id) ON DELETE CASCADE,
+        sender_role VARCHAR(20) NOT NULL CHECK (sender_role IN ('customer', 'business')),
+        sender_name VARCHAR(120),
+        body TEXT NOT NULL,
+        image_url TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    await db.query(`CREATE INDEX IF NOT EXISTS idx_inquiry_messages_inquiry_id ON inquiry_messages(inquiry_id, created_at)`);
     schemaChecked = true;
   } catch {
-    // Sütun zaten mevcutsa veya yetki kısıtlıysa devam et
+    // Sütun/tablo zaten mevcutsa devam et
   }
 }
 
@@ -32,7 +44,30 @@ function sanitizeImageUrl(raw) {
   return '';
 }
 
-// Giriş yapmış müşterinin kendi sorduğu sorular ve işletme yanıtları
+async function attachMessagesToInquiries(inquiries) {
+  if (!inquiries || inquiries.length === 0) return [];
+  const inqIds = inquiries.map((q) => q.id);
+  const { rows: msgRows } = await db.query(
+    `SELECT id, inquiry_id, sender_role, sender_name, body, image_url, created_at
+     FROM inquiry_messages
+     WHERE inquiry_id = ANY($1::uuid[])
+     ORDER BY created_at ASC`,
+    [inqIds]
+  );
+
+  const grouped = new Map();
+  for (const m of msgRows) {
+    if (!grouped.has(m.inquiry_id)) grouped.set(m.inquiry_id, []);
+    grouped.get(m.inquiry_id).push(m);
+  }
+
+  return inquiries.map((inq) => ({
+    ...inq,
+    messages: grouped.get(inq.id) || []
+  }));
+}
+
+// Giriş yapmış müşterinin kendi sorduğu sorular ve tüm sohbet mesajları
 router.get('/my/inquiries', requireAuth, async (req, res) => {
   await ensureSchemaColumns();
   try {
@@ -47,7 +82,8 @@ router.get('/my/inquiries', requireAuth, async (req, res) => {
        LIMIT 50`,
       [req.user.id]
     );
-    return res.json({ inquiries: rows });
+    const enriched = await attachMessagesToInquiries(rows);
+    return res.json({ inquiries: enriched });
   } catch {
     return res.status(500).json({ error: 'Sorularınız alınamadı.' });
   }
@@ -82,6 +118,84 @@ router.patch('/my/inquiries/mark-read', requireAuth, async (req, res) => {
     return res.json({ ok: true });
   } catch {
     return res.status(500).json({ error: 'Okundu bilgisi güncellenemedi.' });
+  }
+});
+
+// İki yönlü sohbet: Müşteri veya işletme sahibi mevcut soruya devam mesajı gönderir
+router.post('/inquiries/:inquiryId/messages', requireAuth, async (req, res) => {
+  await ensureSchemaColumns();
+  const body = (req.body.message || '').trim();
+  if (body.length < 2 || body.length > 1000) {
+    return res.status(400).json({ error: 'Mesaj en az 2, en fazla 1000 karakter olmalıdır.' });
+  }
+  const safeImage = sanitizeImageUrl(req.body.imageUrl);
+  if (req.body.imageUrl && !safeImage) {
+    return res.status(400).json({ error: 'Fotoğraf boyutu çok büyük veya formatı geçersiz.' });
+  }
+
+  try {
+    const { rows: inqRows } = await db.query(
+      `SELECT i.id, i.user_id, i.business_id, b.owner_id, b.name AS business_name
+       FROM inquiries i
+       JOIN businesses b ON b.id = i.business_id
+       WHERE i.id = $1`,
+      [req.params.inquiryId]
+    );
+    const inq = inqRows[0];
+    if (!inq) {
+      return res.status(404).json({ error: 'Sohbet kaydı bulunamadı.' });
+    }
+
+    const isBusinessSide = inq.owner_id === req.user.id || req.user.role === 'admin';
+    const isCustomerSide = inq.user_id === req.user.id;
+
+    if (!isBusinessSide && !isCustomerSide) {
+      return res.status(403).json({ error: 'Bu sohbete mesaj yazma yetkiniz yok.' });
+    }
+
+    const senderRole =
+      req.body.asRole === 'business' && isBusinessSide
+        ? 'business'
+        : req.body.asRole === 'customer' && isCustomerSide
+        ? 'customer'
+        : isBusinessSide
+        ? 'business'
+        : 'customer';
+
+    const senderName =
+      senderRole === 'business'
+        ? inq.business_name
+        : req.user.full_name || 'Müşteri';
+
+    const { rows: msgRows } = await db.query(
+      `INSERT INTO inquiry_messages (inquiry_id, sender_role, sender_name, body, image_url)
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING id, inquiry_id, sender_role, sender_name, body, image_url, created_at`,
+      [inq.id, senderRole, senderName, body, safeImage || null]
+    );
+
+    if (senderRole === 'business') {
+      await db.query(
+        `UPDATE inquiries
+         SET reply_message = $1, replied_at = NOW(), status = 'answered', customer_read_at = NULL
+         WHERE id = $2`,
+        [body, inq.id]
+      );
+    } else {
+      await db.query(
+        `UPDATE inquiries
+         SET status = 'open', customer_read_at = NOW()
+         WHERE id = $1`,
+        [inq.id]
+      );
+    }
+
+    return res.status(201).json({
+      message: senderRole === 'business' ? 'Yanıtınız müşteriye iletildi.' : 'Mesajınız işletmeye iletildi.',
+      chatMessage: msgRows[0]
+    });
+  } catch {
+    return res.status(500).json({ error: 'Mesaj gönderilemedi.' });
   }
 });
 
@@ -126,17 +240,19 @@ router.get('/mine/list', requireAuth, requireRole('business', 'admin'), async (r
       )
     ]);
 
+    const enrichedInquiries = await attachMessagesToInquiries(inqRes.rows);
+
     return res.json({
       businesses,
       items: itemsRes.rows,
-      inquiries: inqRes.rows
+      inquiries: enrichedInquiries
     });
   } catch {
     return res.status(500).json({ error: 'İşletme paneli verileri alınamadı.' });
   }
 });
 
-// İşletme sahibinin gelen müşteri sorusunu yanıtlaması
+// İşletme sahibinin gelen müşteri sorusunu yanıtlaması (geriye dönük uyumluluk)
 router.patch('/:id/inquiries/:inquiryId/reply', requireAuth, requireRole('business', 'admin'), async (req, res) => {
   await ensureSchemaColumns();
   const replyMessage = (req.body.replyMessage || '').trim();
@@ -146,7 +262,7 @@ router.patch('/:id/inquiries/:inquiryId/reply', requireAuth, requireRole('busine
 
   try {
     const ownerCheck = await db.query(
-      `SELECT id FROM businesses WHERE id = $1 AND owner_id = $2`,
+      `SELECT id, name FROM businesses WHERE id = $1 AND owner_id = $2`,
       [req.params.id, req.user.id]
     );
     if (!ownerCheck.rows[0] && req.user.role !== 'admin') {
@@ -163,6 +279,13 @@ router.patch('/:id/inquiries/:inquiryId/reply', requireAuth, requireRole('busine
     if (!rows[0]) {
       return res.status(404).json({ error: 'Soru kaydı bulunamadı.' });
     }
+
+    await db.query(
+      `INSERT INTO inquiry_messages (inquiry_id, sender_role, sender_name, body)
+       VALUES ($1, 'business', $2, $3)`,
+      [rows[0].id, ownerCheck.rows[0]?.name || 'İşletme', replyMessage]
+    );
+
     return res.json({ message: 'Yanıtınız müşteriye iletildi.', inquiry: rows[0] });
   } catch {
     return res.status(500).json({ error: 'Yanıt kaydedilemedi.' });
@@ -190,7 +313,7 @@ router.patch('/:id/photo', requireAuth, requireRole('business', 'admin'), async 
   }
 });
 
-// İşletmeye yeni ürün veya hizmet ekleme (opsiyonel fotoğraf destekli)
+// İşletmeye yeni ürün veya hizmet ekleme
 router.post('/:id/items', requireAuth, requireRole('business', 'admin'), async (req, res) => {
   await ensureSchemaColumns();
   const { categoryId, itemType, title, priceNote, stockStatus, imageUrl } = req.body;
@@ -280,7 +403,7 @@ router.patch('/:id/plan', requireAuth, requireRole('business', 'admin'), async (
   }
 });
 
-// Herkese açık işletme profili detayı (fotoğraflar + ürünler + değerlendirmeler + yanıtlanmış sorular)
+// Herkese açık işletme profili detayı
 router.get('/:id', async (req, res) => {
   await ensureSchemaColumns();
   try {
@@ -347,7 +470,7 @@ router.get('/:id', async (req, res) => {
   }
 });
 
-// Değerlendirme ekleme (Giriş yapmış kullanıcılar)
+// Değerlendirme ekleme
 router.post('/:id/reviews', requireAuth, async (req, res) => {
   const rating = Number(req.body.rating);
   const comment = (req.body.comment || '').trim();
@@ -385,7 +508,7 @@ router.post('/:id/report', async (req, res) => {
   }
 });
 
-// Yeni işletme başvurusu (Yönetici onayı bekler, opsiyonel fotoğraf ve çarşı etiketi destekli)
+// Yeni işletme başvurusu
 router.post('/', requireAuth, requireRole('business', 'admin'), async (req, res) => {
   await ensureSchemaColumns();
   const { name, description, city = 'Ankara', district, bazaarTag = '', address, phone, opening_hours, coverImageUrl } = req.body;
@@ -409,7 +532,7 @@ router.post('/', requireAuth, requireRole('business', 'admin'), async (req, res)
   }
 });
 
-// Müşteriden işletmeye stok/hizmet teyit talebi (Giriş zorunlu + opsiyonel parça fotoğrafı)
+// Müşteriden işletmeye stok/hizmet teyit talebi
 router.post('/:id/inquiries', requireAuth, async (req, res) => {
   await ensureSchemaColumns();
   const { contactName, message, imageUrl } = req.body;
