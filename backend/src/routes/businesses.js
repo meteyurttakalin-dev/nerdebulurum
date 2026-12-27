@@ -155,7 +155,7 @@ router.patch('/:id/inquiries/:inquiryId/reply', requireAuth, requireRole('busine
 
     const { rows } = await db.query(
       `UPDATE inquiries
-       SET reply_message = $1, replied_at = NOW(), status = 'replied', customer_read_at = NULL
+       SET reply_message = $1, replied_at = NOW(), status = 'answered', customer_read_at = NULL
        WHERE id = $2 AND business_id = $3
        RETURNING id, business_id, contact_name, message, image_url, status, reply_message, replied_at, created_at`,
       [replyMessage, req.params.inquiryId, req.params.id]
