@@ -27,8 +27,8 @@ export default function MyAccountPage() {
   const [chatBusyId, setChatBusyId] = useState('');
   const [chatFeedback, setChatFeedback] = useState('');
 
-  async function loadMyActivity(activeToken) {
-    setLoadingData(true);
+  async function loadMyActivity(activeToken, silent = false) {
+    if (!silent) setLoadingData(true);
     try {
       const [inqRes, needsRes] = await Promise.all([
         fetch(`${API_URL}/api/businesses/my/inquiries`, {
@@ -60,10 +60,12 @@ export default function MyAccountPage() {
         window.dispatchEvent(new Event('nb-unread-changed'));
       }
     } catch {
-      setInquiries([]);
-      setMyNeeds([]);
+      if (!silent) {
+        setInquiries([]);
+        setMyNeeds([]);
+      }
     } finally {
-      setLoadingData(false);
+      if (!silent) setLoadingData(false);
     }
   }
 
@@ -74,11 +76,23 @@ export default function MyAccountPage() {
       if (savedToken && savedUser) {
         setToken(savedToken);
         setUser(savedUser);
-        loadMyActivity(savedToken);
+        loadMyActivity(savedToken, false);
       }
     } catch {}
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Sekme açıkken 5 saniyede bir yeni esnaf mesajlarını sessizce kontrol et
+  useEffect(() => {
+    if (!token) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadMyActivity(token, true);
+      }
+    }, 5000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
 
   function handleLogout() {
     try {
@@ -114,8 +128,19 @@ export default function MyAccountPage() {
         setChatFeedback(out.error || 'Mesaj gönderilemedi.');
       } else {
         setChatDrafts((prev) => ({ ...prev, [inqId]: '' }));
-        setChatFeedback('Mesajın işletmeye iletildi.');
-        loadMyActivity(token);
+        if (out.chatMessage) {
+          setInquiries((prev) =>
+            prev.map((item) =>
+              item.id === inqId
+                ? {
+                    ...item,
+                    status: 'open',
+                    messages: [...(Array.isArray(item.messages) ? item.messages : []), out.chatMessage]
+                  }
+                : item
+            )
+          );
+        }
       }
     } catch {
       setChatFeedback('Sunucuya bağlanılamadı.');
@@ -182,7 +207,7 @@ export default function MyAccountPage() {
         setUser(data.user);
         setAuthMsg(mode === 'register' ? 'Hesabın oluşturuldu!' : 'Giriş yapıldı.');
         window.dispatchEvent(new Event('nb-unread-changed'));
-        loadMyActivity(data.token);
+        loadMyActivity(data.token, false);
       }
     } catch {
       setAuthError('Sunucuya bağlanılamadı. Lütfen tekrar dene.');
@@ -387,13 +412,6 @@ export default function MyAccountPage() {
                 <p className="text-sm text-[#486581]">{user.email}</p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => loadMyActivity(token)}
-                  className="px-4 py-2 rounded-xl text-sm font-semibold border border-[#D9E2EC] bg-white hover:bg-[#F0F4F8]"
-                >
-                  Yenile
-                </button>
                 {(user.role === 'business' || user.role === 'admin') && (
                   <Link
                     href="/isletme-paneli"
@@ -413,15 +431,20 @@ export default function MyAccountPage() {
             </section>
 
             {chatFeedback && (
-              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-sm font-semibold text-emerald-900">
+              <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-sm font-semibold text-red-800">
                 {chatFeedback}
               </div>
             )}
 
             <section className="bg-white border border-[#D9E2EC] rounded-2xl p-5 sm:p-6 space-y-4">
-              <h2 className="text-lg font-bold text-[#102A43]">
-                İşletmelerle Sohbetlerim ({inquiries.length})
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-bold text-[#102A43]">
+                  İşletmelerle Sohbetlerim ({inquiries.length})
+                </h2>
+                <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">
+                  ● Canlı güncelleniyor
+                </span>
+              </div>
 
               {loadingData ? (
                 <p className="text-sm text-[#486581]">Yükleniyor...</p>
@@ -471,7 +494,6 @@ export default function MyAccountPage() {
                           </div>
                         </div>
 
-                        {/* Sohbet Balonları */}
                         <div className="space-y-2.5">
                           <div className="ml-auto max-w-[88%] p-3 rounded-2xl rounded-tr-sm bg-[#1D4ED8] text-white text-sm space-y-2">
                             <div className="text-[11px] font-bold text-blue-100">Sen</div>
@@ -511,7 +533,6 @@ export default function MyAccountPage() {
                           })}
                         </div>
 
-                        {/* Esnafa Tekrar Cevap Yazma Alanı */}
                         <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-[#E2E8F0]">
                           <input
                             type="text"

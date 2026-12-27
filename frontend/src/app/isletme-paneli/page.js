@@ -109,7 +109,14 @@ export default function BusinessPanelPage() {
   }
 
   useEffect(() => {
-    if (token) loadPanelData(token);
+    if (!token) return;
+    loadPanelData(token);
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadPanelData(token);
+      }
+    }, 5000);
+    return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
@@ -336,10 +343,24 @@ export default function BusinessPanelPage() {
         body: JSON.stringify({ message: text, asRole: 'business' })
       });
       const out = await res.json();
-      setPanelMsg(out.message || out.error);
-      if (res.ok) {
+      if (!res.ok) {
+        setPanelMsg(out.error || 'Yanıt gönderilemedi.');
+      } else {
         setReplyDrafts((prev) => ({ ...prev, [inq.id]: '' }));
-        loadPanelData(token);
+        if (out.chatMessage) {
+          setInquiries((prev) =>
+            prev.map((item) =>
+              item.id === inq.id
+                ? {
+                    ...item,
+                    status: 'answered',
+                    reply_message: text,
+                    messages: [...(Array.isArray(item.messages) ? item.messages : []), out.chatMessage]
+                  }
+                : item
+            )
+          );
+        }
       }
     } catch {
       setPanelMsg('Yanıt gönderilemedi.');
@@ -482,9 +503,6 @@ export default function BusinessPanelPage() {
                 <p className="text-xs text-[#486581]">{user.email} · Rol: {user.role}</p>
               </div>
               <div className="flex items-center gap-2">
-                <button type="button" onClick={() => loadPanelData(token)} className="px-4 py-2 rounded-xl text-sm font-semibold border border-[#D9E2EC]">
-                  Yenile
-                </button>
                 <button type="button" onClick={handleLogout} className="px-4 py-2 rounded-xl text-sm font-semibold bg-red-50 text-red-800 border border-red-200">
                   Çıkış Yap
                 </button>
@@ -497,11 +515,15 @@ export default function BusinessPanelPage() {
               </div>
             )}
 
-            {/* Müşteri Sohbetleri */}
             <section className="bg-white border border-[#D9E2EC] rounded-2xl p-5 sm:p-6 space-y-4">
-              <h2 className="text-lg font-bold text-[#102A43]">
-                Müşteri Sohbetleri &amp; Soruları ({inquiries.length})
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-bold text-[#102A43]">
+                  Müşteri Sohbetleri &amp; Soruları ({inquiries.length})
+                </h2>
+                <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">
+                  ● Canlı güncelleniyor
+                </span>
+              </div>
 
               {inquiries.length === 0 ? (
                 <p className="text-sm text-[#627D98]">Henüz gelen müşteri sorusu yok.</p>
@@ -593,7 +615,6 @@ export default function BusinessPanelPage() {
               )}
             </section>
 
-            {/* İşletmelerim */}
             <section className="bg-white border border-[#D9E2EC] rounded-2xl p-5 sm:p-6 space-y-4">
               <h2 className="text-lg font-bold text-[#102A43]">İşletmelerim ({businesses.length})</h2>
               {businesses.length === 0 ? (
@@ -637,7 +658,6 @@ export default function BusinessPanelPage() {
               )}
             </section>
 
-            {/* Yeni İşletme + Yeni Ürün/Hizmet */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               <form onSubmit={handleCreateBusiness} className="bg-white border border-[#D9E2EC] rounded-2xl p-5 space-y-3">
                 <h2 className="text-base font-bold text-[#102A43]">Yeni İşletme Başvurusu</h2>
