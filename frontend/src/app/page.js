@@ -3,7 +3,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ANKARA_DISTRICTS } from '../data/ankaraDistricts';
-import { buildMapsUrl, buildWhatsAppUrl, getOpenStatus } from '../utils/businessHelpers';
+import {
+  buildMapsUrl,
+  buildWhatsAppUrl,
+  getBusinessDistance,
+  getOpenStatus
+} from '../utils/businessHelpers';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || '/backend';
 
@@ -97,6 +102,9 @@ export default function HomePage() {
   const [currentUser, setCurrentUser] = useState(null);
   const [unreadCount, setUnreadCount] = useState(0);
 
+  const [userCoords, setUserCoords] = useState(null);
+  const [locating, setLocating] = useState(false);
+
   const [favorites, setFavorites] = useState([]);
   const [recentSearches, setRecentSearches] = useState([]);
   const [toast, setToast] = useState('');
@@ -163,7 +171,41 @@ export default function HomePage() {
 
   function notify(msg) {
     setToast(msg);
-    setTimeout(() => setToast(''), 2600);
+    setTimeout(() => setToast(''), 2800);
+  }
+
+  function requestNearestLocation() {
+    if (userCoords && sortBy === 'distance') {
+      setSortBy('verified');
+      notify('Mesafeye göre sıralama kapatıldı.');
+      return;
+    }
+
+    if (userCoords) {
+      setSortBy('distance');
+      notify('İşletmeler konumuna göre en yakından uzağa sıralandı.');
+      return;
+    }
+
+    if (!navigator.geolocation) {
+      notify('Tarayıcın konum özelliğini desteklemiyor. İlçeni yukarıdan seçebilirsin.');
+      return;
+    }
+
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setUserCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+        setSortBy('distance');
+        setLocating(false);
+        notify('Konumun alındı! İşletmeler sana en yakından uzağa sıralandı.');
+      },
+      () => {
+        setLocating(false);
+        notify('Konum izni verilmedi. İlçeni yukarıdan elle seçebilirsin.');
+      },
+      { enableHighAccuracy: false, timeout: 8000, maximumAge: 300000 }
+    );
   }
 
   function saveRecentSearch(term) {
@@ -312,17 +354,25 @@ export default function HomePage() {
     if (openNowOnly) {
       list = list.filter((r) => getOpenStatus(r.opening_hours).isOpen === true);
     }
-    if (sortBy === 'name') {
-      list.sort((a, b) => a.name.localeCompare(b.name, 'tr'));
-    } else if (sortBy === 'rating') {
-      list.sort((a, b) => (Number(b.avg_rating) || 0) - (Number(a.avg_rating) || 0));
-    } else if (sortBy === 'verified') {
-      list.sort((a, b) => (b.stock_status === 'verified_available' ? 1 : 0) - (a.stock_status === 'verified_available' ? 1 : 0));
-    }
-    return list;
-  }, [results, showFavoritesOnly, openNowOnly, favorites, sortBy]);
 
-  const hasActiveFilters = Boolean(query || selectedCategory || district || selectedBazaar || itemType || verifiedOnly || openNowOnly || showFavoritesOnly);
+    const withDist = list.map((r) => ({
+      ...r,
+      _dist: getBusinessDistance(r, userCoords)
+    }));
+
+    if (sortBy === 'distance' && userCoords) {
+      withDist.sort((a, b) => (a._dist?.km ?? 9999) - (b._dist?.km ?? 9999));
+    } else if (sortBy === 'name') {
+      withDist.sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+    } else if (sortBy === 'rating') {
+      withDist.sort((a, b) => (Number(b.avg_rating) || 0) - (Number(a.avg_rating) || 0));
+    } else if (sortBy === 'verified') {
+      withDist.sort((a, b) => (b.stock_status === 'verified_available' ? 1 : 0) - (a.stock_status === 'verified_available' ? 1 : 0));
+    }
+    return withDist;
+  }, [results, showFavoritesOnly, openNowOnly, favorites, sortBy, userCoords]);
+
+  const hasActiveFilters = Boolean(query || selectedCategory || district || selectedBazaar || itemType || verifiedOnly || openNowOnly || showFavoritesOnly || sortBy === 'distance');
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F5F7FA] text-[#102A43] pb-16 md:pb-0">
@@ -574,6 +624,23 @@ export default function HomePage() {
             </div>
 
             <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 sm:flex-wrap">
+              <button
+                type="button"
+                onClick={requestNearestLocation}
+                disabled={locating}
+                className={`shrink-0 min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-bold border transition-colors ${
+                  sortBy === 'distance' && userCoords
+                    ? 'bg-[#1D4ED8] text-white border-[#1D4ED8]'
+                    : 'bg-[#EBF4FF] text-[#1E40AF] border-[#BFDBFE] hover:bg-[#DBEAFE]'
+                }`}
+              >
+                {locating
+                  ? 'Konum alınıyor...'
+                  : sortBy === 'distance' && userCoords
+                  ? '📍 En Yakınlar Aktif ✓'
+                  : '📍 Bana En Yakın'}
+              </button>
+
               <div className="inline-flex shrink-0 rounded-xl bg-[#F0F4F8] p-1 border border-[#D9E2EC]">
                 {[
                   { id: '', label: 'Tümü' },
@@ -622,10 +689,17 @@ export default function HomePage() {
               <select
                 aria-label="Sıralama"
                 value={sortBy}
-                onChange={(e) => setSortBy(e.target.value)}
+                onChange={(e) => {
+                  if (e.target.value === 'distance' && !userCoords) {
+                    requestNearestLocation();
+                  } else {
+                    setSortBy(e.target.value);
+                  }
+                }}
                 className="shrink-0 min-h-[38px] px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium border border-[#D9E2EC] bg-white text-[#102A43]"
               >
                 <option value="verified">Önce doğrulananlar</option>
+                <option value="distance">En yakın (km)</option>
                 <option value="rating">En yüksek puan</option>
                 <option value="name">İsme göre (A–Z)</option>
               </select>
@@ -706,6 +780,11 @@ export default function HomePage() {
                             <span className="text-xs font-bold px-2.5 py-1 rounded-md bg-[#EBF4FF] text-[#1E40AF]">
                               {item.category_name}
                             </span>
+                            {item._dist && (
+                              <span className="text-xs font-extrabold px-2.5 py-1 rounded-md bg-sky-50 text-sky-900 border border-sky-200">
+                                📍 {item._dist.label}
+                              </span>
+                            )}
                             {item.bazaar_tag && (
                               <span className="text-xs font-semibold px-2 py-1 rounded-md bg-indigo-50 text-indigo-800">
                                 {item.bazaar_tag}
