@@ -9,7 +9,10 @@ const plusJakartaSans = Plus_Jakarta_Sans({
   display: 'swap'
 });
 
+const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://nerdebulurum.vercel.app';
+
 export const metadata = {
+  metadataBase: new URL(SITE_URL),
   title: 'NeredeBulurum? — Ankara Yerel Ürün, Parça ve Usta Arama',
   description: "Ankara'nın 25 ilçesinde ve çarşılarında aradığın nadir ürün, yedek parça veya ustayı kolayca bul.",
   manifest: '/manifest.json',
@@ -27,14 +30,12 @@ export const metadata = {
     description: "Ankara'nın 25 ilçesinde aradığın nadir ürün, yedek parça veya ustayı kolayca bul.",
     type: 'website',
     locale: 'tr_TR',
-    siteName: 'NeredeBulurum?',
-    images: [{ url: '/icon.svg', width: 512, height: 512, alt: 'NeredeBulurum Logo' }]
+    siteName: 'NeredeBulurum?'
   },
   twitter: {
-    card: 'summary',
+    card: 'summary_large_image',
     title: 'NeredeBulurum? — Ankara',
-    description: "Ankara'nın 25 ilçesinde aradığın nadir ürün, yedek parça veya ustayı kolayca bul.",
-    images: ['/icon.svg']
+    description: "Ankara'nın 25 ilçesinde aradığın nadir ürün, yedek parça veya ustayı kolayca bul."
   }
 };
 
