@@ -119,9 +119,7 @@ export default function BusinessProfilePage() {
       const out = await res.json();
       setReportOk(res.ok);
       setReportMsg(out.message || out.error);
-      if (res.ok) {
-        setReportReason('');
-      }
+      if (res.ok) setReportReason('');
     } catch {
       setReportOk(false);
       setReportMsg('Bildirim gönderilemedi. Lütfen tekrar dene.');
@@ -141,7 +139,7 @@ export default function BusinessProfilePage() {
     );
   }
 
-  const { business, items = [], reviews = [] } = data;
+  const { business, items = [], reviews = [], answered_inquiries = [] } = data;
   const telHref = business.phone ? `tel:${business.phone.replace(/[^0-9+]/g, '')}` : null;
   const waHref = buildWhatsAppUrl(business.phone, business.name);
   const mapsHref = buildMapsUrl({
@@ -225,7 +223,7 @@ export default function BusinessProfilePage() {
                 </span>
               )}
               <span className="text-xs font-bold px-2.5 py-1 rounded-md bg-[#EBF4FF] text-[#1E40AF]">
-                {business.district}, {business.city}
+                {business.district}{business.bazaar_tag ? ` / ${business.bazaar_tag}` : ''}, {business.city}
               </span>
               {openStatus.isOpen !== null && (
                 <span
@@ -321,11 +319,13 @@ export default function BusinessProfilePage() {
             </div>
           </div>
 
-          <div className="bg-white border border-[#D9E2EC] rounded-2xl p-6">
-            <h2 className="text-lg font-bold text-[#102A43] mb-1">İşletmeye Sor / Stok Teyit Et</h2>
-            <p className="text-sm text-[#627D98] mb-4">
-              Gitmeden önce aradığın parça veya hizmetin durumunu sorabilirsin.
-            </p>
+          <div className="bg-white border border-[#D9E2EC] rounded-2xl p-6 space-y-4">
+            <div>
+              <h2 className="text-lg font-bold text-[#102A43] mb-1">İşletmeye Sor / Stok Teyit Et</h2>
+              <p className="text-sm text-[#627D98]">
+                Gitmeden önce aradığın parça veya hizmetin durumunu sorabilirsin.
+              </p>
+            </div>
             <form onSubmit={handleInquiry} className="space-y-3">
               <input
                 type="text"
@@ -350,8 +350,31 @@ export default function BusinessProfilePage() {
               </button>
             </form>
             {statusMsg && (
-              <div className="mt-3 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-sm font-medium text-emerald-800">
+              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-sm font-medium text-emerald-800">
                 {statusMsg}
+              </div>
+            )}
+
+            {/* İşletmenin Yanıtladığı Sorular */}
+            {answered_inquiries.length > 0 && (
+              <div className="pt-4 border-t border-[#E2E8F0] space-y-3">
+                <h3 className="text-sm font-bold text-[#102A43]">
+                  Sorulan Sorular &amp; İşletme Yanıtları ({answered_inquiries.length})
+                </h3>
+                <div className="space-y-2.5">
+                  {answered_inquiries.map((qa) => (
+                    <div key={qa.id} className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-2">
+                      <div>
+                        <div className="text-xs font-bold text-[#486581]">{qa.contact_name} sordu:</div>
+                        <p className="text-sm text-[#102A43] mt-0.5">{qa.message}</p>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200">
+                        <div className="text-xs font-bold text-emerald-900">✓ {business.name} yanıtı:</div>
+                        <p className="text-sm text-emerald-950 mt-0.5">{qa.reply_message}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
           </div>

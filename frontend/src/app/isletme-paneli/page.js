@@ -12,7 +12,6 @@ export default function BusinessPanelPage() {
   const [token, setToken] = useState('');
   const [user, setUser] = useState(null);
 
-  // Giriş / Kayıt alanları
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -21,13 +20,16 @@ export default function BusinessPanelPage() {
   const [authError, setAuthError] = useState('');
   const [authMsg, setAuthMsg] = useState('');
 
-  // Panel verileri
   const [categories, setCategories] = useState([]);
   const [businesses, setBusinesses] = useState([]);
   const [items, setItems] = useState([]);
   const [inquiries, setInquiries] = useState([]);
   const [openNeedsCount, setOpenNeedsCount] = useState(0);
   const [panelMsg, setPanelMsg] = useState('');
+
+  // Gelen talebe yanıt durumu
+  const [activeReplyId, setActiveReplyId] = useState(null);
+  const [replyText, setReplyText] = useState('');
 
   // Yeni işletme formu
   const [bizName, setBizName] = useState('');
@@ -116,7 +118,7 @@ export default function BusinessPanelPage() {
       setToken(data.token);
       setUser(data.user);
     } catch {
-      setAuthError('Sunucuya bağlanılamadı. Backend açık mı kontrol et.');
+      setAuthError('Sunucuya bağlanılamadı.');
     }
   }
 
@@ -145,7 +147,7 @@ export default function BusinessPanelPage() {
       setAuthMsg('İşletme hesabınız oluşturuldu! Şimdi giriş yapabilirsiniz.');
       setMode('login');
     } catch {
-      setAuthError('Sunucuya bağlanılamadı. Backend açık mı kontrol et.');
+      setAuthError('Sunucuya bağlanılamadı.');
     }
   }
 
@@ -181,10 +183,7 @@ export default function BusinessPanelPage() {
       const compressed = await compressImageFile(file);
       const res = await fetch(`${API_URL}/api/businesses/${bizId}/photo`, {
         method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
-        },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ coverImageUrl: compressed })
       });
       const data = await res.json();
@@ -201,10 +200,7 @@ export default function BusinessPanelPage() {
     try {
       const res = await fetch(`${API_URL}/api/businesses`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
-        },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
           name: bizName,
           description: bizDesc,
@@ -240,10 +236,7 @@ export default function BusinessPanelPage() {
     try {
       const res = await fetch(`${API_URL}/api/businesses/${selectedBizId}/items`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
-        },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
           categoryId,
           itemType,
@@ -271,10 +264,7 @@ export default function BusinessPanelPage() {
     try {
       const res = await fetch(`${API_URL}/api/businesses/${bizId}/items/${itemId}/stock`, {
         method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
-        },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ stockStatus: nextStatus })
       });
       const data = await res.json();
@@ -290,10 +280,7 @@ export default function BusinessPanelPage() {
     try {
       const res = await fetch(`${API_URL}/api/businesses/${bizId}/plan`, {
         method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
-        },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ planType })
       });
       const data = await res.json();
@@ -301,6 +288,27 @@ export default function BusinessPanelPage() {
       if (res.ok) loadPanelData(token);
     } catch {
       setPanelMsg('Plan güncellenemedi.');
+    }
+  }
+
+  async function handleReplyInquiry(e, inq) {
+    e.preventDefault();
+    setPanelMsg('');
+    try {
+      const res = await fetch(`${API_URL}/api/businesses/${inq.business_id}/inquiries/${inq.id}/reply`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ replyMessage: replyText })
+      });
+      const data = await res.json();
+      setPanelMsg(data.message || data.error);
+      if (res.ok) {
+        setActiveReplyId(null);
+        setReplyText('');
+        loadPanelData(token);
+      }
+    } catch {
+      setPanelMsg('Yanıt gönderilemedi.');
     }
   }
 
@@ -370,78 +378,26 @@ export default function BusinessPanelPage() {
 
             {mode === 'login' ? (
               <form onSubmit={handleLogin} className="space-y-3">
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="E-posta adresin"
-                  className="w-full min-h-[46px] border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2 text-base"
-                />
-                <input
-                  type="password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Şifren"
-                  className="w-full min-h-[46px] border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2 text-base"
-                />
-                <button
-                  type="submit"
-                  className="w-full min-h-[46px] rounded-xl bg-[#102A43] hover:bg-[#1D4ED8] text-white font-bold text-base"
-                >
+                <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="E-posta adresin" className="w-full min-h-[46px] border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2 text-base" />
+                <input type="password" required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Şifren" className="w-full min-h-[46px] border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2 text-base" />
+                <button type="submit" className="w-full min-h-[46px] rounded-xl bg-[#102A43] hover:bg-[#1D4ED8] text-white font-bold text-base">
                   Giriş Yap
                 </button>
               </form>
             ) : (
               <form onSubmit={handleRegister} className="space-y-3">
-                <input
-                  type="text"
-                  required
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  placeholder="Ad Soyad"
-                  className="w-full min-h-[46px] border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2 text-base"
-                />
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="E-posta adresin"
-                  className="w-full min-h-[46px] border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2 text-base"
-                />
-                <input
-                  type="password"
-                  required
-                  minLength={8}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Şifre (en az 8 karakter)"
-                  className="w-full min-h-[46px] border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2 text-base"
-                />
+                <input type="text" required value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Ad Soyad" className="w-full min-h-[46px] border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2 text-base" />
+                <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="E-posta adresin" className="w-full min-h-[46px] border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2 text-base" />
+                <input type="password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Şifre (en az 8 karakter)" className="w-full min-h-[46px] border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2 text-base" />
                 <label className="flex items-start gap-2 text-xs text-[#334E68]">
-                  <input
-                    type="checkbox"
-                    checked={kvkkIllumination}
-                    onChange={(e) => setKvkkIllumination(e.target.checked)}
-                    className="mt-0.5"
-                  />
+                  <input type="checkbox" checked={kvkkIllumination} onChange={(e) => setKvkkIllumination(e.target.checked)} className="mt-0.5" />
                   <span>KVKK Aydınlatma Metni&apos;ni okudum ve anladım. (Zorunlu)</span>
                 </label>
                 <label className="flex items-start gap-2 text-xs text-[#334E68]">
-                  <input
-                    type="checkbox"
-                    checked={kvkkExplicit}
-                    onChange={(e) => setKvkkExplicit(e.target.checked)}
-                    className="mt-0.5"
-                  />
+                  <input type="checkbox" checked={kvkkExplicit} onChange={(e) => setKvkkExplicit(e.target.checked)} className="mt-0.5" />
                   <span>İşletme iletişim ve bilgilendirme amaçlı açık rıza veriyorum. (İsteğe bağlı)</span>
                 </label>
-                <button
-                  type="submit"
-                  className="w-full min-h-[46px] rounded-xl bg-[#102A43] hover:bg-[#1D4ED8] text-white font-bold text-base"
-                >
+                <button type="submit" className="w-full min-h-[46px] rounded-xl bg-[#102A43] hover:bg-[#1D4ED8] text-white font-bold text-base">
                   İşletme Hesabı Oluştur
                 </button>
               </form>
@@ -449,7 +405,6 @@ export default function BusinessPanelPage() {
           </div>
         ) : (
           <div className="space-y-6">
-            {/* Açık Müşteri Talepleri Bildirim Kartı */}
             <section className="bg-[#102A43] text-white rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
@@ -462,10 +417,7 @@ export default function BusinessPanelPage() {
                   Ankara&apos;da aradığı ürünü veya ustayı bulamayan müşterilere &quot;Bende var&quot; diyerek doğrudan yanıt ver.
                 </p>
               </div>
-              <Link
-                href="/talep-birak"
-                className="shrink-0 min-h-[42px] px-4 py-2 rounded-xl bg-white text-[#102A43] hover:bg-blue-50 font-bold text-xs sm:text-sm inline-flex items-center justify-center"
-              >
+              <Link href="/talep-birak" className="shrink-0 min-h-[42px] px-4 py-2 rounded-xl bg-white text-[#102A43] hover:bg-blue-50 font-bold text-xs sm:text-sm inline-flex items-center justify-center">
                 Talepleri Gör &amp; Yanıtla →
               </Link>
             </section>
@@ -476,7 +428,6 @@ export default function BusinessPanelPage() {
               </div>
             )}
 
-            {/* Mevcut İşletmelerim */}
             <section className="bg-white border border-[#D9E2EC] rounded-2xl p-5 sm:p-6 space-y-4">
               <h2 className="text-lg font-bold text-[#102A43]">İşletmelerim ({businesses.length})</h2>
               {businesses.length === 0 ? (
@@ -502,22 +453,12 @@ export default function BusinessPanelPage() {
                           {b.verification_status}
                         </span>
                       </div>
-
                       <div className="flex flex-wrap items-center gap-2 text-xs">
                         <label className="px-3 py-1.5 rounded-lg bg-white border border-[#BCCCDC] hover:bg-[#F0F4F8] font-semibold cursor-pointer">
                           Vitrin Fotoğrafı Yükle
-                          <input
-                            type="file"
-                            accept="image/*"
-                            onChange={(e) => handleUpdateExistingPhoto(b.id, e)}
-                            className="hidden"
-                          />
+                          <input type="file" accept="image/*" onChange={(e) => handleUpdateExistingPhoto(b.id, e)} className="hidden" />
                         </label>
-                        <select
-                          value={b.plan_type}
-                          onChange={(e) => handlePlanChange(b.id, e.target.value)}
-                          className="px-2.5 py-1.5 rounded-lg border border-[#BCCCDC] bg-white font-semibold"
-                        >
+                        <select value={b.plan_type} onChange={(e) => handlePlanChange(b.id, e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-[#BCCCDC] bg-white font-semibold">
                           <option value="free">Ücretsiz Plan</option>
                           <option value="pro_test">Pro (Test)</option>
                           <option value="enterprise_test">Kurumsal (Test)</option>
@@ -529,78 +470,26 @@ export default function BusinessPanelPage() {
               )}
             </section>
 
-            {/* Yeni İşletme Ekle + Ürün/Hizmet Ekle */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               <form onSubmit={handleCreateBusiness} className="bg-white border border-[#D9E2EC] rounded-2xl p-5 sm:p-6 space-y-3">
                 <h2 className="text-lg font-bold text-[#102A43]">Yeni İşletme Başvurusu</h2>
-                <input
-                  type="text"
-                  required
-                  value={bizName}
-                  onChange={(e) => setBizName(e.target.value)}
-                  placeholder="İşletme Adı"
-                  className="w-full min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2 text-sm"
-                />
-                <textarea
-                  rows={2}
-                  value={bizDesc}
-                  onChange={(e) => setBizDesc(e.target.value)}
-                  placeholder="Kısa açıklama (hangi nadir parça/tamir/hizmetleri veriyorsunuz?)"
-                  className="w-full border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2 text-sm"
-                />
+                <input type="text" required value={bizName} onChange={(e) => setBizName(e.target.value)} placeholder="İşletme Adı" className="w-full min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2 text-sm" />
+                <textarea rows={2} value={bizDesc} onChange={(e) => setBizDesc(e.target.value)} placeholder="Kısa açıklama (hangi nadir parça/tamir/hizmetleri veriyorsunuz?)" className="w-full border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2 text-sm" />
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <select
-                    value={bizDistrict}
-                    onChange={(e) => setBizDistrict(e.target.value)}
-                    className="min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3 py-2 text-sm bg-white"
-                  >
-                    {ANKARA_DISTRICTS.map((d) => (
-                      <option key={d} value={d}>{d}</option>
-                    ))}
+                  <select value={bizDistrict} onChange={(e) => setBizDistrict(e.target.value)} className="min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3 py-2 text-sm bg-white">
+                    {ANKARA_DISTRICTS.map((d) => <option key={d} value={d}>{d}</option>)}
                   </select>
-                  <select
-                    value={bizBazaar}
-                    onChange={(e) => setBizBazaar(e.target.value)}
-                    className="min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3 py-2 text-sm bg-white"
-                  >
+                  <select value={bizBazaar} onChange={(e) => setBizBazaar(e.target.value)} className="min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3 py-2 text-sm bg-white">
                     <option value="">Çarşı / Semt (Opsiyonel)</option>
-                    {ANKARA_BAZAARS.map((b) => (
-                      <option key={b.name} value={b.name}>{b.name}</option>
-                    ))}
+                    {ANKARA_BAZAARS.map((b) => <option key={b.name} value={b.name}>{b.name}</option>)}
                   </select>
                 </div>
-                <input
-                  type="text"
-                  value={bizPhone}
-                  onChange={(e) => setBizPhone(e.target.value)}
-                  placeholder="Telefon (Örn: 0312... veya 05...)"
-                  className="w-full min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2 text-sm"
-                />
-                <input
-                  type="text"
-                  required
-                  value={bizAddress}
-                  onChange={(e) => setBizAddress(e.target.value)}
-                  placeholder="Açık Adres"
-                  className="w-full min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2 text-sm"
-                />
-                <input
-                  type="text"
-                  value={bizHours}
-                  onChange={(e) => setBizHours(e.target.value)}
-                  placeholder="Çalışma Saatleri (Örn: Hafta içi 09:00 - 18:30)"
-                  className="w-full min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2 text-sm"
-                />
+                <input type="text" value={bizPhone} onChange={(e) => setBizPhone(e.target.value)} placeholder="Telefon (Örn: 0312... veya 05...)" className="w-full min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2 text-sm" />
+                <input type="text" required value={bizAddress} onChange={(e) => setBizAddress(e.target.value)} placeholder="Açık Adres" className="w-full min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2 text-sm" />
+                <input type="text" value={bizHours} onChange={(e) => setBizHours(e.target.value)} placeholder="Çalışma Saatleri (Örn: Hafta içi 09:00 - 18:30)" className="w-full min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2 text-sm" />
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-[#486581]">
-                    Vitrin Fotoğrafı (İsteğe bağlı)
-                  </label>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => handlePhotoFile(e, setBizPhoto)}
-                    className="block w-full text-xs text-[#486581]"
-                  />
+                  <label className="block text-xs font-semibold text-[#486581]">Vitrin Fotoğrafı (İsteğe bağlı)</label>
+                  <input type="file" accept="image/*" onChange={(e) => handlePhotoFile(e, setBizPhoto)} className="block w-full text-xs text-[#486581]" />
                   {bizPhoto && (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={bizPhoto} alt="Önizleme" className="h-24 w-40 object-cover rounded-lg border border-[#D9E2EC]" />
@@ -613,88 +502,42 @@ export default function BusinessPanelPage() {
 
               <form onSubmit={handleAddItem} className="bg-white border border-[#D9E2EC] rounded-2xl p-5 sm:p-6 space-y-3">
                 <h2 className="text-lg font-bold text-[#102A43]">Ürün / Hizmet Ekle</h2>
-                <select
-                  value={selectedBizId}
-                  onChange={(e) => setSelectedBizId(e.target.value)}
-                  required
-                  className="w-full min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3 py-2 text-sm bg-white"
-                >
+                <select value={selectedBizId} onChange={(e) => setSelectedBizId(e.target.value)} required className="w-full min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3 py-2 text-sm bg-white">
                   <option value="">İşletme Seç</option>
-                  {businesses.map((b) => (
-                    <option key={b.id} value={b.id}>{b.name}</option>
-                  ))}
+                  {businesses.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
                 </select>
                 <div className="grid grid-cols-2 gap-3">
-                  <select
-                    value={categoryId}
-                    onChange={(e) => setCategoryId(e.target.value)}
-                    className="min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3 py-2 text-sm bg-white"
-                  >
-                    {categories.map((c) => (
-                      <option key={c.id} value={c.id}>{c.name}</option>
-                    ))}
+                  <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3 py-2 text-sm bg-white">
+                    {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                   </select>
-                  <select
-                    value={itemType}
-                    onChange={(e) => setItemType(e.target.value)}
-                    className="min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3 py-2 text-sm bg-white"
-                  >
+                  <select value={itemType} onChange={(e) => setItemType(e.target.value)} className="min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3 py-2 text-sm bg-white">
                     <option value="service">Hizmet</option>
                     <option value="product">Ürün / Parça</option>
                   </select>
                 </div>
-                <input
-                  type="text"
-                  required
-                  value={itemTitle}
-                  onChange={(e) => setItemTitle(e.target.value)}
-                  placeholder="Ürün veya hizmet adı (Örn: Eski DDR3 Laptop RAM)"
-                  className="w-full min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2 text-sm"
-                />
+                <input type="text" required value={itemTitle} onChange={(e) => setItemTitle(e.target.value)} placeholder="Ürün veya hizmet adı (Örn: Eski DDR3 Laptop RAM)" className="w-full min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2 text-sm" />
                 <div className="grid grid-cols-2 gap-3">
-                  <input
-                    type="text"
-                    value={priceNote}
-                    onChange={(e) => setPriceNote(e.target.value)}
-                    placeholder="Fiyat notu (İsteğe bağlı)"
-                    className="min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2 text-sm"
-                  />
-                  <select
-                    value={stockStatus}
-                    onChange={(e) => setStockStatus(e.target.value)}
-                    className="min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3 py-2 text-sm bg-white"
-                  >
+                  <input type="text" value={priceNote} onChange={(e) => setPriceNote(e.target.value)} placeholder="Fiyat notu (İsteğe bağlı)" className="min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3.5 py-2 text-sm" />
+                  <select value={stockStatus} onChange={(e) => setStockStatus(e.target.value)} className="min-h-[44px] border-2 border-[#BCCCDC] rounded-xl px-3 py-2 text-sm bg-white">
                     <option value="verified_available">Doğrulanmış Stok</option>
                     <option value="unverified">Teyit Edilmeli</option>
                     <option value="out_of_stock">Stokta Yok</option>
                   </select>
                 </div>
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-[#486581]">
-                    Ürün / Hizmet Fotoğrafı (İsteğe bağlı)
-                  </label>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => handlePhotoFile(e, setItemPhoto)}
-                    className="block w-full text-xs text-[#486581]"
-                  />
+                  <label className="block text-xs font-semibold text-[#486581]">Ürün / Hizmet Fotoğrafı (İsteğe bağlı)</label>
+                  <input type="file" accept="image/*" onChange={(e) => handlePhotoFile(e, setItemPhoto)} className="block w-full text-xs text-[#486581]" />
                   {itemPhoto && (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={itemPhoto} alt="Ürün Önizleme" className="h-24 w-40 object-cover rounded-lg border border-[#D9E2EC]" />
                   )}
                 </div>
-                <button
-                  type="submit"
-                  disabled={!selectedBizId}
-                  className="w-full min-h-[46px] rounded-xl bg-[#102A43] hover:bg-[#1D4ED8] text-white font-bold text-sm disabled:opacity-50"
-                >
+                <button type="submit" disabled={!selectedBizId} className="w-full min-h-[46px] rounded-xl bg-[#102A43] hover:bg-[#1D4ED8] text-white font-bold text-sm disabled:opacity-50">
                   Ürün / Hizmeti Kaydet
                 </button>
               </form>
             </div>
 
-            {/* Kayıtlı Ürünler & Gelen Talepler */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               <section className="bg-white border border-[#D9E2EC] rounded-2xl p-5 sm:p-6 space-y-3">
                 <h2 className="text-lg font-bold text-[#102A43]">Ürün &amp; Hizmetlerim ({items.length})</h2>
@@ -708,11 +551,7 @@ export default function BusinessPanelPage() {
                           <div className="font-bold text-sm text-[#102A43]">{it.title}</div>
                           <div className="text-xs text-[#627D98]">{it.category_name} · {it.price_note || 'Fiyat belirtilmedi'}</div>
                         </div>
-                        <select
-                          value={it.stock_status}
-                          onChange={(e) => handleStockChange(it.business_id, it.id, e.target.value)}
-                          className="text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-[#BCCCDC] bg-white"
-                        >
+                        <select value={it.stock_status} onChange={(e) => handleStockChange(it.business_id, it.id, e.target.value)} className="text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-[#BCCCDC] bg-white">
                           <option value="verified_available">Doğrulandı</option>
                           <option value="unverified">Teyit Edilmeli</option>
                           <option value="out_of_stock">Stokta Yok</option>
@@ -723,19 +562,61 @@ export default function BusinessPanelPage() {
                 )}
               </section>
 
+              {/* Gelen Müşteri Talepleri — Yanıtla özellikli */}
               <section className="bg-white border border-[#D9E2EC] rounded-2xl p-5 sm:p-6 space-y-3">
                 <h2 className="text-lg font-bold text-[#102A43]">Gelen Müşteri Talepleri ({inquiries.length})</h2>
                 {inquiries.length === 0 ? (
                   <p className="text-sm text-[#627D98]">Henüz müşteri teyit talebi gelmedi.</p>
                 ) : (
-                  <div className="space-y-2.5">
+                  <div className="space-y-3">
                     {inquiries.map((inq) => (
-                      <div key={inq.id} className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-1">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="font-bold text-[#102A43]">{inq.contact_name}</span>
-                          <span className="text-[#627D98]">{inq.business_name}</span>
+                      <div key={inq.id} className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="font-bold text-[#102A43]">{inq.contact_name} · {inq.business_name}</span>
+                          <span className={`font-bold px-2 py-0.5 rounded-md ${inq.reply_message ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800'}`}>
+                            {inq.reply_message ? '✓ Yanıtlandı' : 'Yanıt Bekliyor'}
+                          </span>
                         </div>
                         <p className="text-sm text-[#243B53]">{inq.message}</p>
+
+                        {inq.reply_message && activeReplyId !== inq.id && (
+                          <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs sm:text-sm text-emerald-950">
+                            <strong>Yanıtın:</strong> {inq.reply_message}
+                          </div>
+                        )}
+
+                        {activeReplyId === inq.id ? (
+                          <form onSubmit={(e) => handleReplyInquiry(e, inq)} className="space-y-2 pt-1">
+                            <textarea
+                              rows={2}
+                              required
+                              maxLength={600}
+                              value={replyText}
+                              onChange={(e) => setReplyText(e.target.value)}
+                              placeholder="Örn: Evet elimizde mevcut, gelmeden önce arayabilirsiniz."
+                              className="w-full border border-[#BCCCDC] rounded-xl px-3 py-2 text-xs sm:text-sm bg-white"
+                            />
+                            <div className="flex items-center gap-2">
+                              <button type="submit" className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">
+                                Yanıtı Gönder
+                              </button>
+                              <button type="button" onClick={() => { setActiveReplyId(null); setReplyText(''); }} className="px-3 py-1.5 rounded-lg border border-[#D9E2EC] text-xs font-semibold">
+                                İptal
+                              </button>
+                            </div>
+                          </form>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveReplyId(inq.id);
+                              setReplyText(inq.reply_message || '');
+                            }}
+                            className="text-xs font-bold text-[#1D4ED8] hover:underline"
+                          >
+                            {inq.reply_message ? 'Yanıtı Düzenle' : '+ Yanıtla'}
+                          </button>
+                        )}
                       </div>
                     ))}
                   </div>
